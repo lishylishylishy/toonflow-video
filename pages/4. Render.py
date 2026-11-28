@@ -26,20 +26,20 @@ DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9
 TAB_NAME_MOTION = "motion-Script"               # 分镜脚本所在的工作表（Tab）名称
 CHARACTER_DIR = os.path.join("assets", "characters")  # 人物立绘素材存放目录
 
-# 2. 双字体配置（填入你上传到 assets/ 目录下的字体文件名，支持写部分关键词匹配）
-FONT_FILE_TITLE = "SUPERheavy.ttf"                    # 【粗体】用于顶部主标题、大数字强调
-FONT_FILE_BODY = "heavyPOP.ttf"                  # 【细体/常规体】用于副标题、卡片内容、时间轴及底部字幕
+# 2. 双字体配置（填入你上传到 assets/ 目录下的字体文件名，支持部分关键词匹配）
+FONT_FILE_TITLE = "SUPERheavy.ttf"              # 【粗体】用于顶部主标题、大数字强调
+FONT_FILE_BODY = "heavyPOP.ttf"                 # 【正文字体】用于副标题、卡片内容、时间轴及底部字幕
 
-# 3. 画面前景字号比例设置（按视频画面高度 h 的百分比计算，720p 下 h=720）
-TITLE_FONT_RATIO = 0.062                        # 顶部主标题字号比例（约 45px，调大改 0.072，调小改 0.052）
-SUBTITLE_FONT_RATIO = 0.034                     # 顶部副标题字号比例（约 24px）
-BUBBLE_FONT_RATIO = 0.038                       # 气泡提示文字字号比例（约 27px）
-CARD_FONT_RATIO = 0.031                         # 卡片正文、柱状图/折线图标签字号比例（约 22px）
-TIMELINE_DESC_RATIO = 0.025                     # 时间轴节点下方说明小字比例（约 18px）
+# 3. 画面前景字号比例设置（按视频画面高度 h 的百分比计算，自动适配 1080p 与 720p）
+TITLE_FONT_RATIO = 0.062                        # 顶部主标题字号比例（1080p 下约 67px）
+SUBTITLE_FONT_RATIO = 0.034                     # 顶部副标题字号比例（1080p 下约 37px）
+BUBBLE_FONT_RATIO = 0.038                       # 气泡提示文字字号比例（1080p 下约 41px）
+CARD_FONT_RATIO = 0.031                         # 卡片正文、柱状图/折线图标签字号比例（1080p 下约 33px）
+TIMELINE_DESC_RATIO = 0.025                     # 时间轴节点下方说明小字比例（1080p 下约 27px）
 
-# 4. 底部自动烧录硬字幕字号（固定像素值）
-CAPTION_SIZE_LANDSCAPE = 24                     # 16:9 横屏底部字幕字号（推荐 22~26）
-CAPTION_SIZE_PORTRAIT = 19                      # 9:16 竖屏底部字幕字号（推荐 17~21）
+# 4. 底部自动烧录硬字幕字号（按高度比例自动适配 1080p/720p，避免切分辨率时字幕忽大忽小）
+CAPTION_RATIO_LANDSCAPE = 0.030                 # 16:9 横屏字幕占画面高度比例（1080p 约 32px，720p 约 22px）
+CAPTION_RATIO_PORTRAIT = 0.016                  # 9:16 竖屏字幕占画面高度比例（1080p 约 31px，720p 约 20px）
 
 # 5. 默认混音与运镜参数
 DEFAULT_VOICE_GAIN = 1.35                       # 人声配音音量增益倍数（1.0 为原音量，1.35 更清晰洪亮）
@@ -87,7 +87,7 @@ def get_config(keys, default=""):
 
 
 def find_chinese_font_path(target_name: str = "") -> str | None:
-    """递归扫描 assets/ 及根目录下的字体文件，优先匹配指定的粗体/细体文件名"""
+    """递归扫描 assets/ 及根目录下的字体文件，优先匹配指定的粗体/正文字体文件名"""
     all_fonts = []
     for root_dir in ["assets", "."]:
         if not os.path.exists(root_dir):
@@ -106,7 +106,7 @@ def find_chinese_font_path(target_name: str = "") -> str | None:
 
 
 def get_chinese_font(size: int, is_title: bool = False):
-    """根据角色加载粗体（主标题）或细体（正文）"""
+    """根据角色加载标题字体（SUPERheavy）或正文字体（heavyPOP）"""
     target = FONT_FILE_TITLE if is_title else FONT_FILE_BODY
     font_path = find_chinese_font_path(target)
     if font_path:
@@ -142,7 +142,7 @@ def fetch_motion_records() -> list[dict]:
 
 
 # ==============================================================================
-# 🎨 【透明前景层绘制 & 商务果决动效拆分】
+# 🎨 【透明前景层绘制 & 商务果决动效拆分（含 2 倍超采样抗锯齿）】
 # ==============================================================================
 def make_ui_cue_wav(kind: str = "whoosh") -> bytes:
     """生成商务卡点音效（whoosh / pop）"""
@@ -177,9 +177,9 @@ def make_ui_cue_wav(kind: str = "whoosh") -> bytes:
     return buf.getvalue()
 
 
-def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0) -> list[dict]:
+def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0) -> list[dict]:
     """
-    将标题、人物、图表/卡片拆分为独立透明图层，计算各自依次出场的精确时间点与卡点音效。
+    将标题、人物、图表/卡片拆分为独立透明图层，使用 2 倍超采样抗锯齿渲染清晰边缘。
     """
     w, h = size
     layers = []
@@ -190,14 +190,13 @@ def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0)
 
     font_md = get_chinese_font(int(h * BUBBLE_FONT_RATIO), is_title=False)
     font_sm = get_chinese_font(int(h * CARD_FONT_RATIO), is_title=False)
-    font_xs = get_chinese_font(int(h * TIMELINE_DESC_RATIO), is_title=False)
 
     # 左右安全边距（避免卡片或时间轴贴边截断）
     area_left = int(w * 0.34) if char_pos == "left" else int(w * 0.08)
     area_right = int(w * 0.66) if char_pos == "right" else int(w * 0.92)
     area_w = area_right - area_left
 
-    # 1. 图层 0（0.05s）：主标题（粗体） + 副标题（细体） + 人物立绘
+    # 1. 图层 0（0.05s）：主标题（粗体） + 副标题（正文体） + 人物立绘
     base_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     b_draw = ImageDraw.Draw(base_canvas)
 
@@ -210,7 +209,7 @@ def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0)
                 char_img = Image.open(c_file).convert("RGBA")
                 target_h = int(h * 0.72)
                 target_w = int(char_img.width * (target_h / char_img.height))
-                char_img = char_img.resize((target_w, target_h))
+                char_img = char_img.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
                 cx = int(w * 0.04) if char_pos == "left" else (w - target_w - int(w * 0.04))
                 base_canvas.alpha_composite(char_img, dest=(cx, h - target_h))
                 break
@@ -243,7 +242,7 @@ def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0)
         base_canvas.save(buf, format="PNG")
         layers.append({"png": buf.getvalue(), "start": 0.05, "dir": "up", "cue": "pop"})
 
-    # 2. 图表/卡片依次果决弹出（按总时长前 72% 均匀分配节奏，每项配一声 whoosh/pop）
+    # 2. 图表/卡片依次果决弹出（按总时长前 72% 均匀分配节奏）
     usable_span = max(1.0, duration * 0.72)
 
     if chart_type == "bubble" and chart_data:
@@ -251,10 +250,10 @@ def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0)
         d = ImageDraw.Draw(c)
         bx = int(w * 0.52) if char_pos != "right" else int(w * 0.10)
         by = int(h * 0.14)
-        bw = min(int(w * 0.42), max(260, len(chart_data) * int(h * 0.042) + 60))
+        bw = min(int(w * 0.42), max(int(w * 0.22), len(chart_data) * int(h * 0.042) + int(w * 0.05)))
         bh = int(h * 0.088)
         d.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(217, 145, 38, 245))
-        d.text((bx + 28, by + int(bh * 0.22)), chart_data, fill=(255, 255, 255, 255), font=font_md)
+        d.text((bx + int(w * 0.022), by + int(bh * 0.22)), chart_data, fill=(255, 255, 255, 255), font=font_md)
         buf = BytesIO()
         c.save(buf, format="PNG")
         layers.append({"png": buf.getvalue(), "start": min(1.2, duration * 0.2), "dir": "up", "cue": "pop"})
@@ -264,38 +263,68 @@ def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0)
         if items:
             cy = int(h * 0.54)
             count = len(items)
-            card_w = min(250, max(155, (area_w - 24 * (count - 1)) // count))
+            gap_px = int(w * 0.02)
+            card_w = min(int(w * 0.20), max(int(w * 0.13), (area_w - gap_px * (count - 1)) // count))
             first_x = area_left + card_w // 2
             last_x = area_right - card_w // 2
             step = (last_x - first_x) // max(1, count - 1) if count > 1 else 0
 
             line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            ImageDraw.Draw(line_c).line([(first_x, cy), (last_x, cy)], fill=(56, 142, 245, 235), width=6)
+            ImageDraw.Draw(line_c).line([(first_x, cy), (last_x, cy)], fill=(56, 142, 245, 235), width=max(5, int(h * 0.008)))
             lbuf = BytesIO()
             line_c.save(lbuf, format="PNG")
             layers.append({"png": lbuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
 
+            dot_r = max(14, int(h * 0.019))
+            box_top_offset = int(h * 0.036)
+            box_bottom_offset = int(h * 0.205)
+
             for i, (t_node, desc) in enumerate(items):
-                c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                # 2 倍超采样绘制圆点与圆角卡片，彻底消除边缘锯齿与模糊
+                ss = 2
+                c = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)
-                px = first_x + (i * step if count > 1 else area_w // 2)
-                d.ellipse([px - 14, cy - 14, px + 14, cy + 14], fill=(245, 166, 35, 255), outline=(255, 255, 255, 255), width=3)
-                d.text((px - card_w // 2 + 8, cy - int(h * 0.082)), t_node.strip(), fill=(250, 204, 21, 255), font=font_sm)
+                px = (first_x + (i * step if count > 1 else area_w // 2)) * ss
+                cy_ss = cy * ss
+                cw_ss = card_w * ss
+                r_ss = dot_r * ss
+
+                d.ellipse(
+                    [px - r_ss, cy_ss - r_ss, px + r_ss, cy_ss + r_ss],
+                    fill=(245, 166, 35, 255),
+                    outline=(255, 255, 255, 255),
+                    width=max(4, int(h * 0.004 * ss)),
+                )
+                font_sm_2x = get_chinese_font(int(h * CARD_FONT_RATIO * ss), is_title=False)
+                font_xs_2x = get_chinese_font(int(h * TIMELINE_DESC_RATIO * ss), is_title=False)
+
+                d.text(
+                    (px - cw_ss // 2 + int(w * 0.006 * ss), cy_ss - int(h * 0.082 * ss)),
+                    t_node.strip(),
+                    fill=(250, 204, 21, 255),
+                    font=font_sm_2x,
+                )
                 d.rounded_rectangle(
-                    [px - card_w // 2, cy + 26, px + card_w // 2, cy + 148],
-                    radius=12,
+                    [px - cw_ss // 2, cy_ss + box_top_offset * ss, px + cw_ss // 2, cy_ss + box_bottom_offset * ss],
+                    radius=int(h * 0.016 * ss),
                     fill=(18, 25, 38, 225),
                     outline=(245, 166, 35, 210),
-                    width=2,
+                    width=max(3, int(h * 0.003 * ss)),
                 )
                 desc_str = desc.strip()
-                chars_per_line = max(5, (card_w - 24) // int(h * TIMELINE_DESC_RATIO * 1.05))
+                chars_per_line = max(5, (card_w - int(w * 0.02)) // int(h * TIMELINE_DESC_RATIO * 1.05))
                 lines = [desc_str[j : j + chars_per_line] for j in range(0, len(desc_str), chars_per_line)]
                 for li, line_txt in enumerate(lines[:3]):
-                    d.text((px - card_w // 2 + 12, cy + 38 + li * int(h * 0.036)), line_txt, fill=(241, 245, 249, 255), font=font_xs)
+                    d.text(
+                        (px - cw_ss // 2 + int(w * 0.01 * ss), cy_ss + (box_top_offset + int(h * 0.016)) * ss + li * int(h * 0.036 * ss)),
+                        line_txt,
+                        fill=(241, 245, 249, 255),
+                        font=font_xs_2x,
+                    )
 
+                c_smooth = c.resize((w, h), resample=Image.Resampling.LANCZOS)
                 buf = BytesIO()
-                c.save(buf, format="PNG")
+                c_smooth.save(buf, format="PNG")
                 t_start = 0.6 + (i * (usable_span / count))
                 layers.append({"png": buf.getvalue(), "start": t_start, "dir": "up", "cue": "whoosh"})
 
@@ -303,25 +332,26 @@ def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0)
         cards = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
         if cards:
             count = len(cards)
-            gap = 24
+            gap = int(w * 0.02)
             card_w = (area_w - gap * (count - 1)) // count
             card_top = int(h * 0.34)
             card_bottom = int(h * 0.82)
+            header_h = int(h * 0.092)
             for i, (c_title, c_body) in enumerate(cards):
                 c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)
                 cx1 = area_left + i * (card_w + gap)
                 cx2 = cx1 + card_w
                 accent = (245, 166, 35, 245) if i == count - 1 else (56, 142, 245, 245)
-                d.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=16, fill=(15, 20, 30, 220), outline=accent, width=3)
-                d.rounded_rectangle([cx1, card_top, cx2, card_top + 68], radius=16, fill=accent)
-                d.text((cx1 + 18, card_top + 15), c_title.strip(), fill=(255, 255, 255, 255), font=font_sm)
+                d.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=int(h * 0.022), fill=(15, 20, 30, 220), outline=accent, width=max(3, int(h * 0.004)))
+                d.rounded_rectangle([cx1, card_top, cx2, card_top + header_h], radius=int(h * 0.022), fill=accent)
+                d.text((cx1 + int(w * 0.014), card_top + int(header_h * 0.24)), c_title.strip(), fill=(255, 255, 255, 255), font=font_sm)
                 body_str = c_body.strip()
-                line_len = max(5, (card_w - 36) // int(h * CARD_FONT_RATIO * 1.05))
+                line_len = max(5, (card_w - int(w * 0.028)) // int(h * CARD_FONT_RATIO * 1.05))
                 wrapped = [body_str[j : j + line_len] for j in range(0, len(body_str), line_len)]
-                ty = card_top + 92
+                ty = card_top + header_h + int(h * 0.032)
                 for w_line in wrapped[:5]:
-                    d.text((cx1 + 18, ty), w_line, fill=(235, 240, 248, 255), font=font_sm)
+                    d.text((cx1 + int(w * 0.014), ty), w_line, fill=(235, 240, 248, 255), font=font_sm)
                     ty += int(h * 0.052)
 
                 buf = BytesIO()
@@ -343,24 +373,24 @@ def build_animated_fg_layers(row: dict, size=(1280, 720), duration: float = 6.0)
             max_val = max(p[1] for p in pairs) or 1.0
 
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            ImageDraw.Draw(axis_c).line([(area_left, area_bottom), (area_right, area_bottom)], fill=(180, 195, 215, 220), width=3)
+            ImageDraw.Draw(axis_c).line([(area_left, area_bottom), (area_right, area_bottom)], fill=(180, 195, 215, 220), width=max(3, int(h * 0.004)))
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")
             layers.append({"png": abuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
 
             count = len(pairs)
-            bar_w = min(110, int(area_w / (count * 1.8)))
+            bar_w = min(int(w * 0.09), int(area_w / (count * 1.8)))
             gap = (area_w - bar_w * count) // (count + 1)
             for i, (label, val, raw_v) in enumerate(pairs):
                 c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)
                 bx = area_left + gap + i * (bar_w + gap)
-                bh = max(24, int((val / max_val) * (area_h * 0.82)))
+                bh = max(int(h * 0.03), int((val / max_val) * (area_h * 0.82)))
                 by = area_bottom - bh
                 color = (245, 166, 35, 245) if i == count - 1 else (56, 142, 245, 245)
-                d.rounded_rectangle([bx, by, bx + bar_w, area_bottom], radius=8, fill=color)
+                d.rounded_rectangle([bx, by, bx + bar_w, area_bottom], radius=int(h * 0.011), fill=color)
                 d.text((bx, by - int(h * 0.050)), raw_v, fill=(255, 255, 255, 255), font=font_sm)
-                d.text((bx, area_bottom + 14), label, fill=(235, 240, 248, 255), font=font_sm)
+                d.text((bx, area_bottom + int(h * 0.02)), label, fill=(235, 240, 248, 255), font=font_sm)
 
                 buf = BytesIO()
                 c.save(buf, format="PNG")
@@ -424,7 +454,7 @@ def build_srt_content(scenes: list[dict]) -> str:
 
 
 # ==============================================================================
-# 🎬 【FFmpeg 视频与多轨音频合成引擎】
+# 🎬 【FFmpeg 视频与多轨音频合成引擎（高画质母带级编码）】
 # ==============================================================================
 def create_silent_wav(duration: float, sr: int = 24000) -> bytes:
     buf = BytesIO()
@@ -463,7 +493,7 @@ def render_full_video(
 
         for i, sc in enumerate(scenes):
             dur = sc["duration"]
-            status_box.info(f"🎬 正在渲染第 {i + 1}/{len(scenes)} 镜（时长 {dur:.2f}s）...")
+            status_box.info(f"🎬 正在高清渲染第 {i + 1}/{len(scenes)} 镜（{w}x{h} · 时长 {dur:.2f}s）...")
 
             # 1. 生成当前镜头的依次出场前景图层
             fg_layers = build_animated_fg_layers(sc["row"], (w, h), duration=dur)
@@ -478,7 +508,6 @@ def render_full_video(
             mix_labels = ["[v]"]
             in_idx = 1
 
-            # 加入第 3 页生成的环境音/动效
             if sc.get("sfx_bytes") and sfx_volume > 0:
                 sfx_path = os.path.join(tmpdir, f"sfx_{i}.audio")
                 with open(sfx_path, "wb") as f:
@@ -490,7 +519,6 @@ def render_full_video(
                 mix_labels.append(f"[s{in_idx}]")
                 in_idx += 1
 
-            # 为每个依次弹出的卡片/标题在精确毫秒处注入卡点音效
             for lyr in fg_layers:
                 if lyr.get("cue"):
                     cue_path = os.path.join(tmpdir, f"cue_{i}_{in_idx}.wav")
@@ -533,7 +561,7 @@ def render_full_video(
                     f.write(sc["px_video_bytes"])
                 vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 vf_chains.append(
-                    f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,"
+                    f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={w}:{h},eq=brightness=-0.22:contrast=1.05,fps={fps}[bg0]"
                 )
             else:
@@ -541,27 +569,27 @@ def render_full_video(
                 if sc.get("raw_bg_bytes"):
                     raw_im = Image.open(BytesIO(sc["raw_bg_bytes"])).convert("RGB")
                     im = ImageOps.fit(raw_im, (w, h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-                    ImageEnhance.Brightness(im).enhance(0.52).save(bg_img_path, format="JPEG", quality=92)
+                    ImageEnhance.Brightness(im).enhance(0.52).save(bg_img_path, format="JPEG", quality=96)
                 else:
                     im = Image.new("RGB", (w, h), (15, 20, 28))
                     d_bg = ImageDraw.Draw(im)
-                    for gx in range(0, w, 60):
+                    step_g = max(60, int(w * 0.045))
+                    for gx in range(0, w, step_g):
                         d_bg.line([(gx, 0), (gx, h)], fill=(26, 34, 46), width=1)
-                    for gy in range(0, h, 60):
+                    for gy in range(0, h, step_g):
                         d_bg.line([(0, gy), (w, gy)], fill=(26, 34, 46), width=1)
-                    im.save(bg_img_path, format="JPEG", quality=92)
+                    im.save(bg_img_path, format="JPEG", quality=96)
 
                 vid_inputs.extend(["-loop", "1", "-i", bg_img_path])
                 if enable_ken_burns:
                     total_frames = max(1, int(dur * fps))
                     vf_chains.append(
-                        f"[0:v]scale=3840:-1,"
+                        f"[0:v]scale=3840:-1:flags=lanczos,"
                         f"zoompan=z='min(zoom+0.0003,1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={w}x{h}:fps={fps}[bg0]"
                     )
                 else:
-                    vf_chains.append(f"[0:v]scale={w}:{h},fps={fps}[bg0]")
+                    vf_chains.append(f"[0:v]scale={w}:{h}:flags=lanczos,fps={fps}[bg0]")
 
-            # 依次叠加前景图层：0.18 秒极速三次方缓出（先快后骤停），之后 100% 静止钉死
             prev_pad = "bg0"
             v_in_idx = 1
             for l_idx, lyr in enumerate(fg_layers):
@@ -573,11 +601,11 @@ def render_full_video(
                 t0 = lyr["start"]
                 snap = 0.18
                 if lyr.get("dir") == "right":
-                    x_expr = f"if(lt(t-{t0:.2f},{snap}), -60*pow(1-(t-{t0:.2f})/{snap},3), 0)"
+                    x_expr = f"if(lt(t-{t0:.2f},{snap}), -{int(w*0.045)}*pow(1-(t-{t0:.2f})/{snap},3), 0)"
                     y_expr = "0"
                 else:
                     x_expr = "0"
-                    y_expr = f"if(lt(t-{t0:.2f},{snap}), 48*pow(1-(t-{t0:.2f})/{snap},3), 0)"
+                    y_expr = f"if(lt(t-{t0:.2f},{snap}), {int(h*0.065)}*pow(1-(t-{t0:.2f})/{snap},3), 0)"
 
                 next_pad = f"bg{v_in_idx}"
                 vf_chains.append(
@@ -590,11 +618,12 @@ def render_full_video(
             vid_inputs.extend(["-i", mixed_audio_path])
             audio_map_idx = v_in_idx
 
+            # 使用 CRF 17 母带级高画质编码，避免后续加字幕二次压缩劣化
             run_ffmpeg([
                 "ffmpeg", "-y", *vid_inputs,
                 "-filter_complex", ";".join(vf_chains),
                 "-map", "[vout]", "-map", f"{audio_map_idx}:a",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "17",
                 "-c:a", "aac", "-b:a", "192k",
                 "-t", f"{dur:.3f}",
                 clip_out,
@@ -604,7 +633,7 @@ def render_full_video(
             progress_bar.progress((i + 1) / (len(scenes) + 1))
 
         # 4. 无缝拼接全片分镜
-        status_box.info("🔗 正在无缝拼接全片分镜、叠加全局背景音乐与烧录硬字幕...")
+        status_box.info("🔗 正在无缝拼接全片分镜、叠加全局背景音乐与烧录高清字幕...")
         concat_txt = os.path.join(tmpdir, "concat.txt")
         with open(concat_txt, "w", encoding="utf-8") as f:
             for cp in clip_paths:
@@ -638,7 +667,7 @@ def render_full_video(
             ])
             current_mp4 = bgm_mp4
 
-        # 6. 可选：烧录中文字幕（指定正文字体并调大字号）
+        # 6. 可选：烧录中文字幕（自动适配 1080p/720p 比例，高画质输出）
         final_mp4 = os.path.join(tmpdir, "final_output.mp4")
         if enable_subtitles:
             srt_path = os.path.join(tmpdir, "captions.srt")
@@ -656,16 +685,18 @@ def render_full_video(
 
             esc_srt = srt_path.replace("\\", "/").replace(":", "\\:")
             esc_fdir = fonts_dir.replace("\\", "/").replace(":", "\\:")
-            font_size = CAPTION_SIZE_LANDSCAPE if w >= h else CAPTION_SIZE_PORTRAIT
+            font_size = int(h * CAPTION_RATIO_LANDSCAPE) if w >= h else int(h * CAPTION_RATIO_PORTRAIT)
+            margin_v = int(h * 0.038)
             font_clause = f"FontName={font_family}," if font_family else ""
             style_str = (
                 f"{font_clause}FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-                f"BackColour=&H66000000,BorderStyle=1,Outline=2,Shadow=1,MarginV=28"
+                f"BackColour=&H66000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin_v}"
             )
             run_ffmpeg([
                 "ffmpeg", "-y", "-i", current_mp4,
                 "-vf", f"subtitles='{esc_srt}':fontsdir='{esc_fdir}':force_style='{style_str}'",
-                "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                "-movflags", "+faststart",
                 "-c:a", "copy", final_mp4,
             ])
         else:
@@ -680,9 +711,8 @@ def render_full_video(
 # 🖥️ 【UI 界面渲染】
 # ==============================================================================
 st.title("🎞️ 全自动视频合成中心（成片渲染）")
-st.caption("自动整合第 1 页视觉画面/实拍视频、第 2 页精确配音、第 3 页环境音效与自动字幕，一键输出完整 MP4。")
+st.caption("自动整合第 1 页视觉画面/实拍视频、第 2 页精确配音、第 3 页环境音效与自动字幕，一键输出 1080p 高清 MP4。")
 
-# 读取当前脚本数据
 records = st.session_state.get("script_data", [])
 if not records:
     try:
@@ -697,7 +727,6 @@ px_video_cache = st.session_state.get("px_video_cache", {})
 sfx_final_cache = st.session_state.get("sfx_final_cache", {})
 
 voice_cache = dict(st.session_state.get("voice_cache", {}))
-# 若逐镜缓存为空，但存在“整篇合并生成”的音频（audio_cache），则按每镜字数比例自动切分
 if not voice_cache and st.session_state.get("audio_cache"):
     merged_item = next(iter(st.session_state["audio_cache"].values()))
     merged_bytes = merged_item["bytes"] if isinstance(merged_item, dict) else merged_item
@@ -754,7 +783,7 @@ for idx, row in enumerate(records):
         vis_bytes = visual_cache[idx]
     else:
         buf = BytesIO()
-        Image.new("RGB", (1280, 720), (15, 20, 28)).save(buf, format="JPEG")
+        Image.new("RGB", (1920, 1080), (15, 20, 28)).save(buf, format="JPEG")
         vis_bytes = buf.getvalue()
 
     sfx_item = sfx_final_cache.get(idx)
@@ -790,8 +819,24 @@ st.markdown("### 2. 后期包装与混音参数")
 
 c_set1, c_set2, c_set3 = st.columns(3)
 with c_set1:
-    res_choice = st.selectbox("输出分辨率比例", ["16:9 横屏 (1280x720)", "9:16 竖屏 (720x1280)"])
-    out_size = (1280, 720) if "16:9" in res_choice else (720, 1280)
+    res_choice = st.selectbox(
+        "输出分辨率比例（推荐 1080p 发布）",
+        [
+            "16:9 横屏高清 (1920x1080)",
+            "9:16 竖屏高清 (1080x1920)",
+            "16:9 横屏快速预览 (1280x720)",
+            "9:16 竖屏快速预览 (720x1280)",
+        ],
+    )
+    if "1920x1080" in res_choice:
+        out_size = (1920, 1080)
+    elif "1080x1920" in res_choice:
+        out_size = (1080, 1920)
+    elif "1280x720" in res_choice:
+        out_size = (1280, 720)
+    else:
+        out_size = (720, 1280)
+
     enable_kb = st.checkbox("启用背景图微幅景深推进（前景文字卡片始终保持静止）", value=DEFAULT_KEN_BURNS)
 with c_set2:
     enable_sub = st.checkbox("自动切分并烧录中文字幕", value=True)
@@ -802,7 +847,7 @@ with c_set3:
 
 # 3. 一键合成成片
 st.markdown("---")
-if st.button("🚀 一键合成最终 MP4 视频成片", type="primary", use_container_width=True):
+if st.button("🚀 一键合成最终高清 MP4 视频成片", type="primary", use_container_width=True):
     prog = st.progress(0)
     stat = st.empty()
     try:
@@ -819,7 +864,7 @@ if st.button("🚀 一键合成最终 MP4 视频成片", type="primary", use_con
             status_box=stat,
         )
         _store["final_rendered_mp4"] = mp4_result
-        stat.success("🎉 完整视频成片渲染成功！可在下方直接预览播放或下载。")
+        stat.success("🎉 1080p 高清视频成片渲染成功！可在下方直接预览播放或下载。")
     except Exception as e:
         st.error(f"合成失败：{e}")
 
@@ -828,9 +873,9 @@ if _store.get("final_rendered_mp4"):
     st.markdown("### 3. 成片预览与导出")
     st.video(_store["final_rendered_mp4"])
     st.download_button(
-        label="⬇️ 下载最终高清 MP4 视频成片",
+        label="⬇️ 下载最终 1080p 高清 MP4 视频成片",
         data=_store["final_rendered_mp4"],
-        file_name=f"Auto_Motion_Video_{int(time.time())}.mp4",
+        file_name=f"Auto_Motion_1080p_{int(time.time())}.mp4",
         mime="video/mp4",
         type="primary",
         use_container_width=True,

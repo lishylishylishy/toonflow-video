@@ -17,6 +17,26 @@ import streamlit as st
 
 st.set_page_config(page_title="AI 背景音与动效音控制台", page_icon="🎧", layout="wide")
 
+
+@st.cache_resource
+def get_global_store() -> dict:
+    return {
+        "bg_raw_cache": {},
+        "px_video_cache": {},
+        "px_offset_map": {},
+        "visual_cache": {},
+        "audio_cache": {},
+        "voice_cache": {},
+        "sfx_cache": {},
+        "sfx_final_cache": {},
+        "final_rendered_mp4": None,
+    }
+
+
+_store = get_global_store()
+for _k, _v in _store.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
 # ==============================================================================
 # ⚙️ 【全局配置区】
 # ==============================================================================
@@ -266,10 +286,8 @@ GEMINI_API_KEY = get_config([
     "api_key",
 ])
 
-if "sfx_cache" not in st.session_state:
-    st.session_state["sfx_cache"] = {}
-if "sfx_final_cache" not in st.session_state:
-    st.session_state["sfx_final_cache"] = {}  # 按 raw_idx 存储给第四页视频合成调用
+st.session_state["sfx_cache"] = _store["sfx_cache"]
+st.session_state["sfx_final_cache"] = _store["sfx_final_cache"]
 
 c_tab, c_mode, c_btn = st.columns([1.2, 2.2, 1.1])
 with c_tab:
@@ -292,8 +310,8 @@ with c_btn:
                 df_new, prompt_new = fetch_script_and_prompt(target_tab)
                 st.session_state["sfx_df"] = df_new
                 st.session_state["sfx_sheet_prompt"] = prompt_new
-                st.session_state["sfx_cache"] = {}
-                st.session_state["sfx_final_cache"] = {}
+                st.session_state["sfx_cache"].clear()
+                st.session_state["sfx_final_cache"].clear()
                 st.success("已同步最新表格与 Prompt！")
             except Exception as e:
                 st.error(f"读取失败：{e}")

@@ -8,79 +8,25 @@ import wave
 import zipfile
 from google.oauth2.service_account import Credentials
 import gspread
+import pandas as pd
 import requests
 import streamlit as st
+
 st.set_page_config(page_title="Gemini AI 配音控制台", page_icon="🎙️", layout="wide")
 
-import pandas as pd
-def _cell_a1(row: int, col: int) -> str:
-    letters = ""
-    while col > 0:
-        col, rem = divmod(col - 1, 26)
-        letters = chr(65 + rem) + letters
-    return f"{letters}{row}"
-
-def update_segment_durations(group_items: list[dict], wav_bytes: bytes):
-    """测量生成音频的真实秒数，只更新【片段时长】一列（同步内存 + 写回 Google 表格）"""
-    real_sec = round(get_wav_duration(wav_bytes), 2)
-    if real_sec <= 0 or "script_data" not in st.session_state:
-        return
-
-    # 1. 计算每一行应填的时长（单行填 100% 真实时长；多行合并按字数比例分摊总时长）
-    if len(group_items) == 1:
-        durations = [real_sec]
-    else:
-        weights = [max(1, len(str(it["text"]).strip())) for it in group_items]
-        total_w = sum(weights)
-        durations = [round(real_sec * (w / total_w), 2) for w in weights]
-
-    # 2. 只修改内存数据里的「片段时长」字段，其他列原封不动
-    for it, dur in zip(group_items, durations):
-        st.session_state.script_data[it["raw_idx"]]["片段时长"] = dur
-
-    # 同步给 pages/sfx.py
-    st.session_state["shared_script_df"] = pd.DataFrame(st.session_state.script_data)
-
-    # 3. 精准写回 Google 表格的「片段时长」这一列（不碰其他任何列）
-    try:
-        sheet_url = get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)
-        gcp_key = get_config(["GCP_SA_KEY", "gcp_sa_key"])
-        creds_info = json.loads(gcp_key) if isinstance(gcp_key, str) else dict(gcp_key)
-        creds = Credentials.from_service_account_info(
-            creds_info,
-            scopes=[
-                "https://www.googleapis.com/auth/spreadsheets",
-                "https://www.googleapis.com/auth/drive",
-            ],
-        )
-        ws = gspread.authorize(creds).open_by_url(sheet_url).worksheet(TAB_NAME_SCRIPT)
-        headers = ws.row_values(1)
-        if "片段时长" in headers:
-            dur_col = headers.index("片段时长") + 1
-            updates = [
-                {
-                    "range": _cell_a1(it["raw_idx"] + 2, dur_col),  # 第1行是表头，数据从第2行开始
-                    "values": [[dur]],
-                }
-                for it, dur in zip(group_items, durations)
-            ]
-            ws.batch_update(updates)
-    except Exception as e:
-        st.warning(f"音频已生成，但同步写入 Google 表格「片段时长」失败：{e}")
-
+# ==============================================================================
+# ⚙️ 【全局配置区】
+# ==============================================================================
 DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
-TAB_NAME_SCRIPT = "toonflow-story-Script"
+DEFAULT_TAB_NAME = "motion-Script"
 
 GEMINI_TTS_MODELS = {
     "Gemini 3.8 Flash TTS（旗舰演技｜10次/天）": "gemini-3.8-flash-tts",
-    "Gemini 3.8 Flash-Lite TTS（高速轻量｜10次/天）": (
-        "gemini-3.8-flash-lite-tts"
-    ),
-    "Gemini 3.1 Flash TTS（经典备用｜10次/天）": (
-        "gemini-3.1-flash-tts-preview"
-    ),
+    "Gemini 3.8 Flash-Lite TTS（高速轻量｜10次/天）": "gemini-3.8-flash-lite-tts",
+    "Gemini 3.1 Flash TTS（经典备用｜10次/天）": "gemini-3.1-flash-tts-preview",
 }
 
+# 完整保留全部 30 款男女角色音色（17款男声 + 13款女声）
 GEMINI_VOICES = {
     # 男声 (17款)
     "Fenrir（男·低沉霸总 / 质感男主）": "Fenrir",
@@ -135,31 +81,20 @@ def safe_filename(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|]+', "_", str(name).strip())
 
 
+def _cell_a1(row: int, col: int) -> str:
+    letters = ""
+    while col > 0:
+        col, rem = divmod(col - 1, 26)
+        letters = chr(65 + rem) + letters
+    return f"{letters}{row}"
+
+
 def get_wav_duration(wav_bytes: bytes) -> float:
     try:
         with wave.open(BytesIO(wav_bytes), "rb") as wf:
             return wf.getnframes() / float(wf.getframerate())
     except Exception:
         return 0.0
-
-
-def fetch_script_data():
-    sheet_url = get_config(
-        ["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL
-    )
-    gcp_key = get_config(["GCP_SA_KEY", "gcp_sa_key"])
-    creds_info = (
-        json.loads(gcp_key) if isinstance(gcp_key, str) else dict(gcp_key)
-    )
-    creds = Credentials.from_service_account_info(
-        creds_info,
-        scopes=[
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive",
-        ],
-    )
-    sh = gspread.authorize(creds).open_by_url(sheet_url)
-    return sh.worksheet(TAB_NAME_SCRIPT).get_all_records()
 
 
 def ensure_wav_bytes(audio_bytes: bytes) -> bytes:
@@ -174,14 +109,92 @@ def ensure_wav_bytes(audio_bytes: bytes) -> bytes:
     return wav_buffer.getvalue()
 
 
-def group_consecutive_by_speaker(segments: list[dict]) -> list[dict]:
+def get_gspread_client():
+    gcp_key = get_config(["GCP_SA_KEY", "gcp_sa_key"])
+    if not gcp_key:
+        raise RuntimeError("未配置 GCP_SA_KEY")
+    creds_info = json.loads(gcp_key) if isinstance(gcp_key, str) else dict(gcp_key)
+    creds = Credentials.from_service_account_info(
+        creds_info,
+        scopes=[
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/drive",
+        ],
+    )
+    return gspread.authorize(creds)
+
+
+def fetch_script_data(tab_name: str):
+    sheet_url = get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)
+    ws = get_gspread_client().open_by_url(sheet_url).worksheet(tab_name)
+    all_values = ws.get_all_values()
+    if not all_values or len(all_values) < 2:
+        return []
+    headers = [h.strip() for h in all_values[0]]
+    records = []
+    for row in all_values[1:]:
+        if not any(cell.strip() for cell in row):
+            continue
+        item = {}
+        for idx, h in enumerate(headers):
+            if h and h not in item:
+                item[h] = row[idx] if idx < len(row) else ""
+        records.append(item)
+    return records
+
+
+def update_segment_durations(group_items: list[dict], wav_bytes: bytes, tab_name: str):
+    """测量生成音频的真实秒数，只更新【片段时长】一列（同步内存 + 写回 Google 表格）"""
+    real_sec = round(get_wav_duration(wav_bytes), 2)
+    if real_sec <= 0 or "script_data" not in st.session_state:
+        return
+
+    if len(group_items) == 1:
+        durations = [real_sec]
+        # 同步存入单镜精确配音缓存，供后期视频合成页直接调用
+        raw_idx = group_items[0]["raw_idx"]
+        st.session_state["voice_cache"][raw_idx] = {
+            "bytes": wav_bytes,
+            "duration": real_sec,
+            "filename": safe_filename(f"片段{group_items[0]['seq']}_{group_items[0]['char']}.wav"),
+        }
+    else:
+        weights = [max(1, len(str(it["text"]).strip())) for it in group_items]
+        total_w = sum(weights)
+        durations = [round(real_sec * (w / total_w), 2) for w in weights]
+
+    for it, dur in zip(group_items, durations):
+        st.session_state.script_data[it["raw_idx"]]["片段时长"] = dur
+
+    st.session_state["shared_script_df"] = pd.DataFrame(st.session_state.script_data)
+
+    try:
+        sheet_url = get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)
+        ws = get_gspread_client().open_by_url(sheet_url).worksheet(tab_name)
+        headers = [h.strip() for h in ws.row_values(1)]
+        if "片段时长" in headers:
+            dur_col = headers.index("片段时长") + 1
+            updates = [
+                {
+                    "range": _cell_a1(it["raw_idx"] + 2, dur_col),
+                    "values": [[dur]],
+                }
+                for it, dur in zip(group_items, durations)
+            ]
+            ws.batch_update(updates)
+    except Exception as e:
+        st.warning(f"音频已生成，但同步写入 Google 表格「片段时长」失败：{e}")
+
+
+def group_segments(segments: list[dict], split_every_line: bool) -> list[dict]:
     """
-    核心分组逻辑：前后连续为同一配音人物的片段合并为一组；一旦换人立即切断开启新组。
-    每组只发 1 次 API 请求，直接生成一个完整音频文件，不做任何音频裁剪。
+    支持两种分组模式：
+    - split_every_line=True（逐镜独立模式）：每句单独成组，100% 精确测量每幕时长，不裁剪
+    - split_every_line=False（原版合并模式）：前后连续同一配音人物合并为一组，换人自动切断
     """
     groups = []
     for seg in segments:
-        if groups and groups[-1]["char"] == seg["char"]:
+        if not split_every_line and groups and groups[-1]["char"] == seg["char"]:
             groups[-1]["items"].append(seg)
             groups[-1]["end_seq"] = seg["seq"]
         else:
@@ -206,71 +219,80 @@ def group_consecutive_by_speaker(segments: list[dict]) -> list[dict]:
 def generate_single_speaker_group(
     group_items: list[dict], voice_id: str, model_id: str, api_key: str
 ):
-    """为同一角色的连续片段发送 1 次单音色 API 请求，保留每句独立导演语气"""
-    try:
-        base_style = "中国大陆普通话，自然口语化，富有短剧戏剧张力"
-        is_38 = "3.8" in model_id
+    """发送单音色 API 请求，保留每句独立导演语气（带 429 自动重试）"""
+    base_style = "中国大陆普通话，自然口语化，富有表现力"
+    is_38 = "3.8" in model_id
 
-        if is_38:
-            parts = [
-                {
-                    "text": item["text"],
-                    "speechMetadata": {
-                        "style": (
-                            f"{base_style}，{item['tone']}"
-                            if item["tone"]
-                            else base_style
-                        )
-                    },
-                }
-                for item in group_items
-            ]
-        else:
-            merged_lines = [
-                (
-                    f"STYLE: {base_style}，{item['tone']}\n{item['text']}"
-                    if item["tone"]
-                    else item["text"]
-                )
-                for item in group_items
-            ]
-            parts = [{"text": "\n\n".join(merged_lines)}]
-
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
-        headers = {
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-        }
-        payload = {
-            "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "voiceConfig": {
-                        "prebuiltVoiceConfig": {"voiceName": voice_id}
-                    }
+    if is_38:
+        parts = [
+            {
+                "text": item["text"],
+                "speechMetadata": {
+                    "style": (
+                        f"{base_style}，{item['tone']}"
+                        if item["tone"]
+                        else base_style
+                    )
                 },
+            }
+            for item in group_items
+        ]
+    else:
+        merged_lines = [
+            (
+                f"STYLE: {base_style}，{item['tone']}\n{item['text']}"
+                if item["tone"]
+                else item["text"]
+            )
+            for item in group_items
+        ]
+        parts = [{"text": "\n\n".join(merged_lines)}]
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {"voiceName": voice_id}
+                }
             },
-        }
+        },
+    }
 
-        resp = requests.post(url, headers=headers, json=payload, timeout=90)
-        if resp.status_code != 200:
+    for attempt in range(3):
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=90)
+            if resp.status_code == 200:
+                resp_parts = (
+                    resp.json()
+                    .get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [])
+                )
+                for part in resp_parts:
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        return ensure_wav_bytes(base64.b64decode(inline["data"])), True
+                return "模型未返回有效音频流。", False
+
+            if resp.status_code in (429, 503) and attempt < 2:
+                time.sleep(21)
+                continue
+
             return f"HTTP {resp.status_code}: {resp.text}", False
+        except Exception as e:
+            if attempt < 2:
+                time.sleep(3)
+                continue
+            return str(e), False
 
-        resp_parts = (
-            resp.json()
-            .get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [])
-        )
-        for part in resp_parts:
-            inline = part.get("inlineData") or part.get("inline_data")
-            if inline and inline.get("data"):
-                return ensure_wav_bytes(base64.b64decode(inline["data"])), True
-
-        return "模型未返回有效音频流。", False
-    except Exception as e:
-        return str(e), False
+    return "请求重试后仍失败", False
 
 
 def build_zip_from_cache(audio_cache: dict, groups: list[dict]) -> bytes:
@@ -302,25 +324,48 @@ if not GEMINI_API_KEY:
 
 if "audio_cache" not in st.session_state:
     st.session_state["audio_cache"] = {}
+if "voice_cache" not in st.session_state:
+    st.session_state["voice_cache"] = {}
 if "char_voice_binding" not in st.session_state:
     st.session_state["char_voice_binding"] = {}
 
-col_m, col_b = st.columns([2, 1])
+col_m, col_t, col_b = st.columns([2, 1.3, 1.2])
 with col_m:
     selected_model_label = st.selectbox(
         "🤖 选择配音模型", options=list(GEMINI_TTS_MODELS.keys())
     )
     SELECTED_MODEL_ID = GEMINI_TTS_MODELS[selected_model_label]
+with col_t:
+    target_tab = st.selectbox(
+        "📑 目标工作表",
+        options=["motion-Script", "toonflow-story-Script"],
+        index=0,
+    )
 with col_b:
     st.write("")
     st.write("")
-    if st.button("📥 从表格读取最新配音脚本", use_container_width=True):
-        with st.spinner("读取中..."):
-            st.session_state.script_data = fetch_script_data()
-            st.session_state["audio_cache"] = {}
-            st.success("已读取最新脚本！")
+    if st.button("📥 从表格读取最新脚本", use_container_width=True):
+        with st.spinner(f"正在读取 {target_tab}..."):
+            try:
+                st.session_state.script_data = fetch_script_data(target_tab)
+                st.session_state["audio_cache"] = {}
+                st.session_state["voice_cache"] = {}
+                st.success(f"已读取 `{target_tab}` 最新脚本！")
+            except Exception as e:
+                st.error(f"读取失败：{e}")
 
-if "script_data" in st.session_state:
+# 生成模式切换（兼顾 Motion 精确时长 与 短剧同角色合并省额度）
+gen_mode = st.radio(
+    "🎛️ 配音生成模式",
+    options=[
+        "🎯 逐镜独立生成（Motion 视频推荐 · 每句独立测量 100% 精确时长，支持单句重配）",
+        "🎭 连续同角色合并生成（原版短剧模式 · 连续同角色一次生成省 API 额度）",
+    ],
+    horizontal=True,
+)
+is_per_line_mode = gen_mode.startswith("🎯")
+
+if "script_data" in st.session_state and st.session_state.script_data:
     dubbing_lines = [
         (raw_idx, row)
         for raw_idx, row in enumerate(st.session_state.script_data)
@@ -330,8 +375,8 @@ if "script_data" in st.session_state:
     if not dubbing_lines:
         st.info("表格中没有检测到配音文字。")
     else:
-        # 1. 按表格「配音人物」去重并严格绑定音色
-        st.markdown("### 1. 角色音色绑定（已按表格「配音人物」自动去重）")
+        # 1. 按表格「配音人物」去重并严格绑定音色（保留全部 30 款男女角色音色）
+        st.markdown("### 1. 角色音色绑定（已按表格「配音人物」自动去重 · 含全部 30 款角色音色）")
         unique_chars = list(
             dict.fromkeys([
                 str(row.get("配音人物", "")).strip() or "旁白"
@@ -361,7 +406,7 @@ if "script_data" in st.session_state:
                 st.session_state["char_voice_binding"][char] = chosen_label
                 STRICT_CHAR_VOICE_MAP[char] = GEMINI_VOICES[chosen_label]
 
-        # 读取界面上可能微调过的台词和语气，并按连续同角色自动分组
+        # 读取界面上可能微调过的台词和语气
         all_segments = []
         for idx, (raw_idx, row) in enumerate(dubbing_lines):
             seq = str(row.get("序号", idx + 1)).strip()
@@ -379,13 +424,13 @@ if "script_data" in st.session_state:
                 ),
             })
 
-        groups = group_consecutive_by_speaker(all_segments)
+        groups = group_segments(all_segments, split_every_line=is_per_line_mode)
 
-        # 2. 一键批量生成全部分组
+        # 2. 一键批量生成
         st.markdown("---")
-        st.markdown("### 2. 生成配音（连续同角色合并一次生成，换人自动切断）")
+        st.markdown("### 2. 生成配音")
         st.caption(
-            f"共 {len(all_segments)} 个片段，已按连续同角色自动合并为 **{len(groups)} 组**（共消耗 **{len(groups)} 次 API 请求**，不裁剪音频、零错位）。"
+            f"共 {len(all_segments)} 个片段，当前模式下已划分为 **{len(groups)} 组**（共消耗 **{len(groups)} 次 API 请求**，自动回写 `片段时长` 列）。"
         )
 
         if st.button(
@@ -404,20 +449,36 @@ if "script_data" in st.session_state:
                     )
                     voice_id = STRICT_CHAR_VOICE_MAP[grp["char"]]
 
+                    latest_items = [
+                        {
+                            "idx": it["idx"],
+                            "raw_idx": it["raw_idx"],
+                            "seq": it["seq"],
+                            "char": it["char"],
+                            "tone": st.session_state.get(
+                                f"instruct_{it['idx']}", it["tone"]
+                            ),
+                            "text": st.session_state.get(
+                                f"prompt_{it['idx']}", it["text"]
+                            ),
+                        }
+                        for it in grp["items"]
+                    ]
+
                     wav_data, success = generate_single_speaker_group(
-                        grp["items"], voice_id, SELECTED_MODEL_ID, GEMINI_API_KEY
+                        latest_items, voice_id, SELECTED_MODEL_ID, GEMINI_API_KEY
                     )
                     if success:
                         st.session_state["audio_cache"][g_idx] = {
                             "filename": grp["filename"],
                             "bytes": wav_data,
                         }
-                        update_segment_durations(grp["items"], wav_data)
+                        update_segment_durations(latest_items, wav_data, target_tab)
                     else:
                         st.error(f"{grp['title']} 生成失败：{wav_data}")
 
                     progress.progress((g_idx + 1) / len(groups))
-                    if len(groups) > 3 and g_idx < len(groups) - 1:
+                    if len(groups) > 3 and (g_idx + 1) % 3 == 0 and (g_idx + 1) < len(groups):
                         status.text(
                             "为避免触发免费版 3次/分钟 频率限制，等待 21 秒后继续..."
                         )
@@ -425,7 +486,7 @@ if "script_data" in st.session_state:
 
                 status.text("全部生成并缓存在网页中！")
                 st.success(
-                    f"已成功生成 {len(st.session_state['audio_cache'])}/{len(groups)} 组配音文件！"
+                    f"已成功生成 {len(st.session_state['audio_cache'])}/{len(groups)} 组配音文件，并同步更新 `{target_tab}` 的片段时长！"
                 )
 
         # 3. 按分组展示明细，支持修改台词后单独覆盖重做
@@ -440,7 +501,7 @@ if "script_data" in st.session_state:
 
             if cached_item:
                 dur = get_wav_duration(cached_item["bytes"])
-                badge = f"✅ 已缓存 `{grp['filename']}` (⏱️ {dur:.1f}s)"
+                badge = f"✅ 已缓存 `{grp['filename']}` (⏱️ {dur:.2f}s)"
             else:
                 badge = "⚪ 待生成"
 
@@ -448,7 +509,6 @@ if "script_data" in st.session_state:
                 f"📁 {grp['title']} ｜ 绑定音色: {bound_voice} ｜ 共 {len(grp['items'])} 句 ｜ {badge}",
                 expanded=True,
             ):
-                # 展示该组内包含的每一句（可独立修改语气和台词）
                 for item in grp["items"]:
                     s_idx = item["idx"]
                     c_seq, c_tone, c_txt = st.columns([0.6, 1.4, 3.0])
@@ -464,14 +524,13 @@ if "script_data" in st.session_state:
                         )
                     with c_txt:
                         st.text_area(
-                            "配音文字",
+                            "配音台词",
                             value=item["text"],
                             key=f"prompt_{s_idx}",
                             height=52,
                             label_visibility="collapsed",
                         )
 
-                # 组操作栏：左边试听已缓存音频，右边单独重新生成并覆盖
                 ac1, ac2 = st.columns([3.5, 1])
                 with ac1:
                     if cached_item:
@@ -492,7 +551,6 @@ if "script_data" in st.session_state:
                         if not GEMINI_API_KEY:
                             st.error("缺少 Gemini API Key！")
                         else:
-                            # 收集最新编辑后的组内台词
                             latest_items = [
                                 {
                                     "idx": it["idx"],
@@ -522,7 +580,7 @@ if "script_data" in st.session_state:
                                         "filename": grp["filename"],
                                         "bytes": wav_data,
                                     }
-                                    update_segment_durations(latest_items, wav_data)
+                                    update_segment_durations(latest_items, wav_data, target_tab)
                                     st.rerun()
                                 else:
                                     st.error(f"生成失败: {wav_data}")
@@ -546,3 +604,5 @@ if "script_data" in st.session_state:
             st.info(
                 "尚未生成任何音频，点击上方「一键生成全部」或「单独生成此组」后，此处将出现打包下载按钮。"
             )
+else:
+    st.info("请先在主页面拆解草稿，或点击上方「📥 从表格读取最新脚本」。")

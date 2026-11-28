@@ -7,6 +7,27 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+
+@st.cache_resource
+def get_global_store() -> dict:
+    return {
+        "bg_raw_cache": {},
+        "px_video_cache": {},
+        "px_offset_map": {},
+        "visual_cache": {},
+        "audio_cache": {},
+        "voice_cache": {},
+        "sfx_cache": {},
+        "sfx_final_cache": {},
+        "final_rendered_mp4": None,
+    }
+
+
+_store = get_global_store()
+for _k, _v in _store.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
+
 from io import BytesIO
 import json
 import os
@@ -174,20 +195,6 @@ def fetch_motion_records():
         return safe_get_sheet_records(ws)
     except Exception:
         return []
-
-
-def clear_motion_sheet():
-    gc = get_gspread_client()
-    sh = gc.open_by_url(SHEET_EDIT_URL)
-    try:
-        ws = sh.worksheet(TAB_NAME_MOTION)
-        ws.clear()
-        ws.append_row(MOTION_HEADERS)
-    except Exception:
-        ws = sh.add_worksheet(title=TAB_NAME_MOTION, rows="100", cols="20")
-        ws.append_row(MOTION_HEADERS)
-    fetch_motion_records.clear()
-
 
 # ==============================================================================
 # 🤖 【第一阶段：Gemini 解析草稿写入 Google 表格】
@@ -634,16 +641,10 @@ available_prompts = fetch_prompts_from_sheet()
 char_list, char_summary = scan_available_characters()
 detected_font = find_chinese_font_path()
 MODELSCOPE_KEY = get_secret_multi(["MODELSCOPE_API_KEY", "MODELSCOPE_TOKEN", "modelscope_api_key", "MODELSCOPE_KEY"])
-PEXELS_KEY = get_secret_multi(["PEXELS_API_KEY", "PEXELS_KEY", "pexels_api_key", "PX_API_KEY"])
+PEXELS_KEY = get_secret_multi(["PIXABAY_API_KEY", "PIXABAY_KEY", "PEXELS_API_KEY", "PX_API_KEY"])
 
-if "bg_raw_cache" not in st.session_state:
-    st.session_state["bg_raw_cache"] = {}
-if "px_video_cache" not in st.session_state:
-    st.session_state["px_video_cache"] = {}
-if "px_offset_map" not in st.session_state:
-    st.session_state["px_offset_map"] = {}
-if "visual_cache" not in st.session_state:
-    st.session_state["visual_cache"] = {}
+for _k in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache"):
+    st.session_state[_k] = _store[_k]
 
 with st.sidebar:
     st.header("📊 Google 表格数据")
@@ -697,37 +698,17 @@ with st.expander("📝 查看 / 临时微调当前 Prompt", expanded=False):
 
 raw_story = st.text_area("输入草稿文案", height=160, placeholder="在此粘贴你要做成科普/解说视频的草稿文案...")
 
-col_run, col_clear = st.columns([3, 1])
-with col_run:
-    if st.button("🚀 解析并写入 motion-Script", type="primary", use_container_width=True):
-        if raw_story.strip():
-            try:
-                process_and_append_motion(raw_story, current_prompt_text, selected_model)
-                st.session_state["bg_raw_cache"] = {}
-                st.session_state["px_video_cache"] = {}
-                st.session_state["px_offset_map"] = {}
-                st.session_state["visual_cache"] = {}
-                st.success("✅ 拆解完成！请在下方第 2 步生成并确认各分镜视觉画面。")
-                time.sleep(0.8)
-                st.rerun()
-            except Exception as e:
-                st.error(f"解析失败：{e}")
-        else:
-            st.warning("请先输入草稿文案。")
-
-with col_clear:
-    if st.button("🗑️ 清空并重置表头", use_container_width=True):
+if st.button("🚀 解析并追加写入 motion-Script", type="primary", use_container_width=True):
+    if raw_story.strip():
         try:
-            clear_motion_sheet()
-            st.session_state["bg_raw_cache"] = {}
-            st.session_state["px_video_cache"] = {}
-            st.session_state["px_offset_map"] = {}
-            st.session_state["visual_cache"] = {}
-            st.toast("已清空并重置 motion-Script 表头")
-            time.sleep(0.5)
+            process_and_append_motion(raw_story, current_prompt_text, selected_model)
+            st.success("✅ 拆解完成并已追加写入表格！请在下方第 2 步生成并确认各分镜视觉画面。")
+            time.sleep(0.8)
             st.rerun()
         except Exception as e:
-            st.error(f"清空失败：{e}")
+            st.error(f"解析失败：{e}")
+    else:
+        st.warning("请先输入草稿文案。")
 
 st.divider()
 

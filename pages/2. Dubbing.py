@@ -14,6 +14,27 @@ import streamlit as st
 
 st.set_page_config(page_title="Gemini AI 配音控制台", page_icon="🎙️", layout="wide")
 
+
+@st.cache_resource
+def get_global_store() -> dict:
+    return {
+        "bg_raw_cache": {},
+        "px_video_cache": {},
+        "px_offset_map": {},
+        "visual_cache": {},
+        "audio_cache": {},
+        "voice_cache": {},
+        "sfx_cache": {},
+        "sfx_final_cache": {},
+        "final_rendered_mp4": None,
+    }
+
+
+_store = get_global_store()
+for _k, _v in _store.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
+
 # ==============================================================================
 # ⚙️ 【全局配置区】
 # ==============================================================================
@@ -322,10 +343,8 @@ GEMINI_API_KEY = get_config([
 if not GEMINI_API_KEY:
     st.warning("未检测到主页面或 Secrets 中的 Gemini API Key，请先在主页面配置。")
 
-if "audio_cache" not in st.session_state:
-    st.session_state["audio_cache"] = {}
-if "voice_cache" not in st.session_state:
-    st.session_state["voice_cache"] = {}
+st.session_state["audio_cache"] = _store["audio_cache"]
+st.session_state["voice_cache"] = _store["voice_cache"]
 if "char_voice_binding" not in st.session_state:
     st.session_state["char_voice_binding"] = {}
 
@@ -348,8 +367,8 @@ with col_b:
         with st.spinner(f"正在读取 {target_tab}..."):
             try:
                 st.session_state.script_data = fetch_script_data(target_tab)
-                st.session_state["audio_cache"] = {}
-                st.session_state["voice_cache"] = {}
+                st.session_state["audio_cache"].clear()
+                st.session_state["voice_cache"].clear()
                 st.success(f"已读取 `{target_tab}` 最新脚本！")
             except Exception as e:
                 st.error(f"读取失败：{e}")

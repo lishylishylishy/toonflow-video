@@ -69,6 +69,34 @@ def get_secret_multi(keys: list[str], default=""):
     return default
 
 
+def find_chinese_font_path() -> str | None:
+    """自动扫描 fonts/、assets/fonts/、assets/ 及根目录下的中文字体文件"""
+    search_dirs = ["fonts", os.path.join("assets", "fonts"), "assets", "."]
+    for d in search_dirs:
+        if not os.path.isdir(d):
+            continue
+        for fname in sorted(os.listdir(d)):
+            if fname.lower().endswith((".ttf", ".otf", ".ttc")):
+                return os.path.join(d, fname)
+    for sys_font in [
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ]:
+        if os.path.exists(sys_font):
+            return sys_font
+    return None
+
+
+def get_chinese_font(size: int):
+    font_path = find_chinese_font_path()
+    if font_path:
+        try:
+            return ImageFont.truetype(font_path, size=size)
+        except Exception:
+            pass
+    return ImageFont.load_default(size=size)
+
+
 def scan_available_characters() -> tuple[list[str], str]:
     """自动扫描 assets/characters/ 目录，返回可用角色-表情列表"""
     if not os.path.exists(CHARACTER_DIR):
@@ -253,7 +281,6 @@ def process_and_append_motion(raw_text, selected_prompt, model_name):
 # 🎨 【第二阶段：魔搭 API 生图 + 三层 Motion 画面合成引擎】
 # ==============================================================================
 def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: str = "1280x720") -> bytes:
-    """调用魔搭 ModelScope 异步文生图接口并轮询获取图片字节"""
     url = "https://api-inference.modelscope.cn/v1/images/generations"
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -270,7 +297,6 @@ def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: st
         raise RuntimeError(f"魔搭接口报错 ({resp.status_code}): {resp.text}")
 
     data = resp.json()
-    # 若直接同步返回图片 URL
     if "images" in data and data["images"]:
         img_url = data["images"][0]["url"]
         return requests.get(img_url, timeout=30).content
@@ -279,7 +305,6 @@ def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: st
     if not task_id:
         raise RuntimeError(f"未获取到任务 ID: {data}")
 
-    # 轮询异步任务状态
     task_url = f"https://api-inference.modelscope.cn/v1/tasks/{task_id}"
     poll_headers = {
         "Authorization": f"Bearer {api_key}",
@@ -298,24 +323,7 @@ def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: st
     raise RuntimeError("魔搭生图超时（超过 60 秒）")
 
 
-def get_chinese_font(size: int):
-    """优先查找仓库自带中文字体，兜底使用系统默认字体"""
-    for candidate in [
-        os.path.join("assets", "font.ttf"),
-        os.path.join("assets", "SourceHanSansSC-Bold.otf"),
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    ]:
-        if os.path.exists(candidate):
-            try:
-                return ImageFont.truetype(candidate, size=size)
-            except Exception:
-                pass
-    return ImageFont.load_default(size=size)
-
-
 def create_dark_grid_bg(width: int, height: int) -> Image.Image:
-    """生成深色科技微网格底图"""
     img = Image.new("RGB", (width, height), color=(15, 20, 28))
     draw = ImageDraw.Draw(img)
     step = 60
@@ -327,26 +335,88 @@ def create_dark_grid_bg(width: int, height: int) -> Image.Image:
 
 
 def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char_pos: str):
-    """在画布中层绘制柱状图、折线图、对比卡片或重点气泡"""
+    """在半透明图层绘制柱状图、折线图、时间轴、磨砂并排卡片或重点气泡"""
     if not chart_type or chart_type == "none" or not chart_data.strip():
         return
-    draw = ImageDraw.Draw(canvas)
-    w, h = canvas.size
-    font_md = get_chinese_font(int(h * 0.036))
-    font_sm = get_chinese_font(int(h * 0.028))
 
-    # 1. 圆角提示气泡（如图2“没有存款保险！”）
+    w, h = canvas.size
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    font_md = get_chinese_font(int(h * 0.036))
+    font_sm = get_chinese_font(int(h * 0.026))
+    font_xs = get_chinese_font(int(h * 0.022))
+
+    area_left = int(w * 0.34) if char_pos == "left" else int(w * 0.07)
+    area_right = int(w * 0.66) if char_pos == "right" else int(w * 0.93)
+    area_w = area_right - area_left
+
+    # 1. 圆角提示气泡
     if chart_type == "bubble":
         text = chart_data.strip()
         bx = int(w * 0.55) if char_pos != "right" else int(w * 0.12)
-        by = int(h * 0.16)
+        by = int(h * 0.14)
         bw = max(260, len(text) * int(h * 0.042) + 60)
         bh = int(h * 0.085)
-        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(217, 145, 38))
-        draw.text((bx + 30, by + int(bh * 0.24)), text, fill=(255, 255, 255), font=font_md)
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(217, 145, 38, 240))
+        draw.text((bx + 30, by + int(bh * 0.24)), text, fill=(255, 255, 255, 255), font=font_md)
+        canvas.alpha_composite(overlay)
         return
 
-    # 2. 解析键值对数据（用于 bar / line）
+    # 2. 横向时间轴（格式：时间1:事件1|时间2:事件2...）
+    if chart_type == "timeline":
+        items = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
+        if not items:
+            return
+        cy = int(h * 0.56)
+        draw.line([(area_left + 40, cy), (area_right - 40, cy)], fill=(56, 142, 245, 230), width=6)
+        count = len(items)
+        step = (area_w - 120) // max(1, count - 1) if count > 1 else 0
+        for i, (t_node, desc) in enumerate(items):
+            px = area_left + 60 + (i * step if count > 1 else (area_w - 120) // 2)
+            draw.ellipse([px - 14, cy - 14, px + 14, cy + 14], fill=(245, 166, 35, 255), outline=(255, 255, 255, 255), width=3)
+            draw.text((px - 55, cy - int(h * 0.08)), t_node.strip(), fill=(250, 204, 21, 255), font=font_sm)
+            card_w = min(230, int(area_w / count) - 16)
+            draw.rounded_rectangle(
+                [px - card_w // 2, cy + 28, px + card_w // 2, cy + 105],
+                radius=10,
+                fill=(18, 25, 38, 205),
+                outline=(245, 166, 35, 180),
+                width=2,
+            )
+            draw.text((px - card_w // 2 + 12, cy + 48), desc.strip()[:10], fill=(241, 245, 249, 255), font=font_xs)
+        canvas.alpha_composite(overlay)
+        return
+
+    # 3. 多列半透明磨砂并排卡片（格式：标题1:内容1|标题2:内容2|标题3:内容3）
+    if chart_type == "card":
+        cards = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
+        if not cards:
+            return
+        count = len(cards)
+        gap = 24
+        card_w = (area_w - gap * (count - 1)) // count
+        card_top = int(h * 0.34)
+        card_bottom = int(h * 0.80)
+        for i, (c_title, c_body) in enumerate(cards):
+            cx1 = area_left + i * (card_w + gap)
+            cx2 = cx1 + card_w
+            accent = (245, 166, 35, 235) if i == count - 1 else (56, 142, 245, 235)
+            # 半透明深色底，透出底层插画纹理
+            draw.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=16, fill=(15, 20, 30, 195), outline=accent, width=3)
+            draw.rounded_rectangle([cx1, card_top, cx2, card_top + 68], radius=16, fill=accent)
+            draw.text((cx1 + 20, card_top + 16), c_title.strip(), fill=(255, 255, 255, 255), font=font_sm)
+            body_str = c_body.strip()
+            line_len = max(6, (card_w - 40) // int(h * 0.028))
+            wrapped = [body_str[j : j + line_len] for j in range(0, len(body_str), line_len)]
+            ty = card_top + 100
+            for w_line in wrapped[:5]:
+                draw.text((cx1 + 20, ty), w_line, fill=(235, 240, 248, 255), font=font_sm)
+                ty += int(h * 0.05)
+        canvas.alpha_composite(overlay)
+        return
+
+    # 4. 柱状图 / 折线图（仅解析纯数值）
     pairs = []
     for seg in chart_data.split(","):
         if "=" in seg:
@@ -354,20 +424,13 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
             num_match = re.search(r"[-+]?\d*\.?\d+", v)
             if num_match:
                 pairs.append((k.strip(), float(num_match.group()), v.strip()))
-
     if not pairs:
         return
 
-    # 根据人物站位自动避让图表区域
-    area_left = int(w * 0.34) if char_pos == "left" else int(w * 0.08)
-    area_right = int(w * 0.66) if char_pos == "right" else int(w * 0.92)
-    area_top = int(h * 0.32)
-    area_bottom = int(h * 0.78)
-    area_w = area_right - area_left
+    area_top = int(h * 0.34)
+    area_bottom = int(h * 0.80)
     area_h = area_bottom - area_top
-
-    # 画底轴线
-    draw.line([(area_left, area_bottom), (area_right, area_bottom)], fill=(120, 135, 155), width=3)
+    draw.line([(area_left, area_bottom), (area_right, area_bottom)], fill=(120, 135, 155, 220), width=3)
     max_val = max(p[1] for p in pairs) or 1.0
 
     if chart_type == "bar":
@@ -378,10 +441,10 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
             bx = area_left + gap + i * (bar_w + gap)
             bh = int((val / max_val) * (area_h * 0.85))
             by = area_bottom - bh
-            color = (245, 166, 35) if i == count - 1 else (56, 142, 245)
+            color = (245, 166, 35, 240) if i == count - 1 else (56, 142, 245, 240)
             draw.rounded_rectangle([bx, by, bx + bar_w, area_bottom], radius=8, fill=color)
-            draw.text((bx, by - int(h * 0.045)), raw_v, fill=(255, 255, 255), font=font_sm)
-            draw.text((bx, area_bottom + 14), label, fill=(200, 210, 225), font=font_sm)
+            draw.text((bx, by - int(h * 0.045)), raw_v, fill=(255, 255, 255, 255), font=font_sm)
+            draw.text((bx, area_bottom + 14), label, fill=(200, 210, 225, 255), font=font_sm)
 
     elif chart_type == "line":
         pts = []
@@ -392,28 +455,28 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
             py = area_bottom - int((val / max_val) * (area_h * 0.82)) - 15
             pts.append((px, py, label, raw_v))
         for i in range(len(pts) - 1):
-            line_col = (56, 142, 245) if i == 0 else (245, 166, 35)
-            draw.line([(pts[i][0], pts[i][1]), (pts[i+1][0], pts[i+1][1])], fill=line_col, width=7)
+            line_col = (56, 142, 245, 255) if i == 0 else (245, 166, 35, 255)
+            draw.line([(pts[i][0], pts[i][1]), (pts[i + 1][0], pts[i + 1][1])], fill=line_col, width=7)
         for i, (px, py, label, raw_v) in enumerate(pts):
-            dot_col = (245, 166, 35) if i > 0 else (56, 142, 245)
+            dot_col = (245, 166, 35, 255) if i > 0 else (56, 142, 245, 255)
             draw.ellipse([px - 9, py - 9, px + 9, py + 9], fill=dot_col)
-            draw.text((px - 30, py - int(h * 0.048)), raw_v, fill=(255, 255, 255), font=font_sm)
-            draw.text((px - 35, area_bottom + 14), label, fill=(200, 210, 225), font=font_sm)
+            draw.text((px - 30, py - int(h * 0.048)), raw_v, fill=(255, 255, 255, 255), font=font_sm)
+            draw.text((px - 35, area_bottom + 14), label, fill=(200, 210, 225, 255), font=font_sm)
+
+    canvas.alpha_composite(overlay)
 
 
 def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) -> bytes:
     """将【底层背景 + 中层图表 + 顶层预设人物 + 标题大字】合成为预览图"""
     w, h = size
-    # 1. 底层背景
     if bg_bytes:
         bg_img = Image.open(BytesIO(bg_bytes)).convert("RGB").resize((w, h))
-        bg_img = ImageEnhance.Brightness(bg_img).enhance(0.55)  # 压暗突出前景
+        bg_img = ImageEnhance.Brightness(bg_img).enhance(0.55)
     else:
         bg_img = create_dark_grid_bg(w, h)
 
     canvas = bg_img.convert("RGBA")
 
-    # 2. 中层图表/气泡
     char_pos = str(row.get("人物位置", "none")).strip().lower()
     draw_chart_layer(
         canvas,
@@ -422,7 +485,6 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
         char_pos,
     )
 
-    # 3. 顶层预设人物立绘（来自 assets/characters/角色名/表情名.png）
     char_spec = str(row.get("出场人物", "")).strip()
     if char_spec and "-" in char_spec and char_pos in ("left", "right"):
         c_name, c_expr = char_spec.split("-", 1)
@@ -439,7 +501,6 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
                 canvas.alpha_composite(char_img, dest=(cx, cy))
                 break
 
-    # 4. 标题文字（支持 | 分隔主副标题，[ ] 关键词亮黄高亮）
     title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
         draw = ImageDraw.Draw(canvas)
@@ -449,14 +510,13 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
         tx = int(w * 0.34) if char_pos == "left" else int(w * 0.07)
         ty = int(h * 0.08)
 
-        # 绘制主标题（支持 [关键词] 变色）
         cur_x = tx
         for token in re.split(r"(\[.*?\])", parts[0]):
             if not token:
                 continue
             if token.startswith("[") and token.endswith("]"):
                 clean_t = token[1:-1]
-                col = (250, 204, 21)  # 亮金黄色高亮
+                col = (250, 204, 21)
             else:
                 clean_t = token
                 col = (255, 255, 255)
@@ -493,12 +553,13 @@ st.markdown(
 
 available_prompts = fetch_prompts_from_sheet()
 char_list, char_summary = scan_available_characters()
+detected_font = find_chinese_font_path()
 MODELSCOPE_KEY = get_secret_multi(["MODELSCOPE_API_KEY", "MODELSCOPE_TOKEN", "modelscope_api_key", "MODELSCOPE_KEY"])
 
 if "bg_raw_cache" not in st.session_state:
-    st.session_state["bg_raw_cache"] = {}      # 存魔搭生成的原始背景图 bytes
+    st.session_state["bg_raw_cache"] = {}
 if "visual_cache" not in st.session_state:
-    st.session_state["visual_cache"] = {}      # 存合成后的每镜最终画面 bytes
+    st.session_state["visual_cache"] = {}
 
 with st.sidebar:
     st.header("📊 Google 表格数据")
@@ -517,10 +578,17 @@ st.divider()
 # ------------------------------------------------------------------------------
 st.subheader("1. 草稿拆解（生成三层 Motion 分镜）")
 
-if char_list:
-    st.caption(f"🧍 已自动加载仓库预设人物（共 {len(char_list)} 个动作）：`{char_summary}`")
-else:
-    st.caption("🧍 提示：当前 `assets/characters/` 目录为空，上传透明底 PNG 后 AI 将自动调用人物立绘。")
+c_info1, c_info2 = st.columns(2)
+with c_info1:
+    if char_list:
+        st.caption(f"🧍 已加载预设人物（{len(char_list)} 个动作）：`{char_summary}`")
+    else:
+        st.caption("🧍 提示：`assets/characters/` 为空，上传透明底 PNG 后自动启用立绘。")
+with c_info2:
+    if detected_font:
+        st.caption(f"🔤 已加载中文字体：`{detected_font}`")
+    else:
+        st.warning("⚠️ 未检测到中文字体文件，请检查 `fonts/` 或 `assets/` 目录。")
 
 prompt_keys = list(available_prompts.keys()) if isinstance(available_prompts, dict) else []
 default_prompt_idx = prompt_keys.index("Motion分镜") if "Motion分镜" in prompt_keys else 0
@@ -609,7 +677,6 @@ try:
         st.session_state["script_data"] = motion_records
         st.session_state["shared_script_df"] = pd.DataFrame(motion_records)
 
-        # 一键批量生成全部镜头画面
         if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的背景与合成预览", type="primary", use_container_width=True):
             progress = st.progress(0)
             status = st.empty()
@@ -625,7 +692,6 @@ try:
                     else:
                         st.session_state["bg_raw_cache"][idx] = None
 
-                    # 组装当前界面最新的 row 参数进行合成
                     latest_row = dict(row)
                     latest_row["背景提示词"] = bg_prompt
                     latest_row["图表类型"] = st.session_state.get(f"edit_ctype_{idx}", row.get("图表类型", "none"))
@@ -643,7 +709,6 @@ try:
             status.success("全部镜头画面生成完毕！请逐镜检查预览，不满意可单独修改重绘。")
 
         st.markdown("---")
-        # 分镜卡片：每镜独立预览 + 独立参数微调 + 独立重做按钮
         for idx, row in enumerate(motion_records):
             seq = str(row.get("序号", idx + 1)).strip()
             desc = str(row.get("片段", "")).strip()
@@ -668,7 +733,7 @@ try:
                     )
                     c_a, c_b = st.columns(2)
                     with c_a:
-                        ctype_opts = ["none", "bar", "line", "bubble", "card"]
+                        ctype_opts = ["none", "timeline", "card", "bar", "line", "bubble"]
                         cur_ct = str(row.get("图表类型", "none")).strip()
                         ct_idx = ctype_opts.index(cur_ct) if cur_ct in ctype_opts else 0
                         new_ct = st.selectbox("图表类型", ctype_opts, index=ct_idx, key=f"edit_ctype_{idx}")
@@ -717,7 +782,7 @@ try:
                                     st.error(f"重绘失败：{e}")
 
                     with b_recomp:
-                        if st.button("⚡ 仅刷新文字/图表排版", key=f"recomp_{idx}", use_container_width=True, help="不重新调用生图API，瞬间刷新前景文字与图表"):
+                        if st.button("⚡ 仅刷新文字/图表排版", key=f"recomp_{idx}", use_container_width=True):
                             updated_row = {
                                 "背景提示词": new_bg,
                                 "图表类型": new_ct,

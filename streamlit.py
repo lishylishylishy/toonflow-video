@@ -12,8 +12,8 @@ from google.oauth2.service_account import Credentials
 SHEET_EDIT_URL  = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
 SHEET_EMBED_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/htmlview"
 
-TAB_NAME_SETTINGS = "toonflow-story-Settings"
-TAB_NAME_SCRIPT = "toonflow-story-Script"
+TAB_NAME_SETTINGS = "motion-Script"
+TAB_NAME_SCRIPT = "motion-Script"
 TAB_NAME_PROMPT = "prompt"
 
 MAX_SCENE_COLUMNS = 5 

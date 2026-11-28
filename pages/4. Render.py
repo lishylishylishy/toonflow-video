@@ -12,7 +12,25 @@ from PIL import Image, ImageDraw, ImageFont
 import streamlit as st
 
 st.set_page_config(page_title="全自动视频合成中心", page_icon="🎞️", layout="wide")
+@st.cache_resource
+def get_global_store() -> dict:
+    return {
+        "bg_raw_cache": {},
+        "px_video_cache": {},
+        "px_offset_map": {},
+        "visual_cache": {},
+        "audio_cache": {},
+        "voice_cache": {},
+        "sfx_cache": {},
+        "sfx_final_cache": {},
+        "final_rendered_mp4": None,
+    }
 
+
+_store = get_global_store()
+for _k, _v in _store.items():
+    if _k not in st.session_state:
+        st.session_state[_k] = _v
 # ==============================================================================
 # ⚙️ 【全局配置区】
 # ==============================================================================
@@ -622,18 +640,18 @@ if st.button("🚀 一键合成最终 MP4 视频成片", type="primary", use_con
             progress_bar=prog,
             status_box=stat,
         )
-        st.session_state["final_rendered_mp4"] = mp4_result
+        _store["final_rendered_mp4"] = mp4_result
         stat.success("🎉 完整视频成片渲染成功！可在下方直接预览播放或下载。")
     except Exception as e:
         st.error(f"合成失败：{e}")
 
 # 4. 成片预览与下载
-if "final_rendered_mp4" in st.session_state:
+if _store.get("final_rendered_mp4"):
     st.markdown("### 3. 成片预览与导出")
-    st.video(st.session_state["final_rendered_mp4"])
+    st.video(_store["final_rendered_mp4"])
     st.download_button(
         label="⬇️ 下载最终高清 MP4 视频成片",
-        data=st.session_state["final_rendered_mp4"],
+        data=_store["final_rendered_mp4"],
         file_name=f"Auto_Motion_Video_{int(time.time())}.mp4",
         mime="video/mp4",
         type="primary",

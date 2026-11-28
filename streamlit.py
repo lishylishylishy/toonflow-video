@@ -11,6 +11,8 @@ from io import BytesIO
 import json
 import os
 import re
+import subprocess
+import tempfile
 import time
 import gspread
 from google.oauth2.service_account import Credentials
@@ -53,7 +55,7 @@ RECOMMENDED_MODELS = {
 MODELSCOPE_IMG_MODELS = {
     "Tongyi-MAI/Z-Image-Turbo": "⚡ Z-Image-Turbo（魔搭 · 极速出图）",
     "Qwen/Qwen-Image-2512": "🎨 Qwen-Image-2512（魔搭 · 高清精绘）",
-    "MiniMax/MiniMax-H3-Image": "✨ MiniMax-H3-Image（魔搭 · 大场景）",
+    "black-forest-labs/FLUX.1-dev": "✨ FLUX.1-dev（魔搭 · 质感插画）",
 }
 
 
@@ -272,8 +274,74 @@ def process_and_append_motion(raw_text, selected_prompt, model_name):
 
 
 # ==============================================================================
-# 🎨 【第二阶段：魔搭 API 生图 + 三层 Motion 画面合成引擎】
+# 🎥 【Pexels 视频检索 & 魔搭生图 & 三层画面合成引擎】
 # ==============================================================================
+def extract_first_frame_ffmpeg(video_bytes: bytes) -> bytes:
+    """使用 FFmpeg 从 MP4 视频字节中抽取第 1 帧作为 JPG 预览图"""
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp_vid:
+        tmp_vid.write(video_bytes)
+        vid_path = tmp_vid.name
+    img_path = vid_path + ".jpg"
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", vid_path, "-vframes", "1", "-q:v", "2", img_path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+        )
+        with open(img_path, "rb") as f:
+            return f.read()
+    finally:
+        if os.path.exists(vid_path):
+            os.remove(vid_path)
+        if os.path.exists(img_path):
+            os.remove(img_path)
+
+
+def fetch_pexels_video(query: str, api_key: str, orientation: str = "landscape", pick_offset: int = 0) -> tuple[bytes, bytes]:
+    """检索 Pexels 视频，返回 (mp4_bytes, first_frame_jpg_bytes)"""
+    clean_query = re.sub(r"^px\s*[:：]\s*", "", query.strip(), flags=re.IGNORECASE)
+    url = "https://api.pexels.com/videos/search"
+    headers = {"Authorization": api_key}
+    params = {
+        "query": clean_query,
+        "orientation": orientation,
+        "size": "medium",
+        "per_page": 8,
+    }
+    resp = requests.get(url, headers=headers, params=params, timeout=25)
+    if resp.status_code != 200:
+        raise RuntimeError(f"Pexels 接口报错 ({resp.status_code}): {resp.text}")
+
+    videos = resp.json().get("videos", [])
+    if not videos:
+        raise RuntimeError(f"Pexels 未检索到关键词 '{clean_query}' 的相关视频，请换个英文词重试。")
+
+    chosen_video = videos[pick_offset % len(videos)]
+    video_files = chosen_video.get("video_files", [])
+    mp4_files = [vf for vf in video_files if vf.get("file_type") == "video/mp4" and vf.get("link")]
+    if not mp4_files:
+        raise RuntimeError("所选 Pexels 条目无可用 MP4 链接")
+
+    # 优先挑选宽度在 720~1280 之间的高清流，兼顾清晰度与云端下载速度
+    mp4_files.sort(key=lambda x: abs((x.get("width") or 1280) - 1280))
+    download_url = mp4_files[0]["link"]
+
+    vid_resp = requests.get(download_url, timeout=45)
+    if vid_resp.status_code != 200:
+        raise RuntimeError("Pexels 视频文件下载失败")
+
+    mp4_bytes = vid_resp.content
+    try:
+        frame_bytes = extract_first_frame_ffmpeg(mp4_bytes)
+    except Exception:
+        # 若抽帧异常，兜底下载 Pexels 自带的视频封面图
+        thumb_url = chosen_video.get("image", "")
+        frame_bytes = requests.get(thumb_url, timeout=20).content if thumb_url else b""
+
+    return mp4_bytes, frame_bytes
+
+
 def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: str = "1280x720") -> bytes:
     url = "https://api-inference.modelscope.cn/v1/images/generations"
     headers = {
@@ -329,7 +397,6 @@ def create_dark_grid_bg(width: int, height: int) -> Image.Image:
 
 
 def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char_pos: str):
-    """在半透明图层绘制柱状图、折线图、时间轴、磨砂并排卡片或重点气泡"""
     if not chart_type or chart_type == "none" or not chart_data.strip():
         return
 
@@ -345,7 +412,6 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
     area_right = int(w * 0.66) if char_pos == "right" else int(w * 0.93)
     area_w = area_right - area_left
 
-    # 1. 圆角提示气泡
     if chart_type == "bubble":
         text = chart_data.strip()
         bx = int(w * 0.55) if char_pos != "right" else int(w * 0.12)
@@ -357,7 +423,6 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
         canvas.alpha_composite(overlay)
         return
 
-    # 2. 横向时间轴（格式：时间1:事件1|时间2:事件2...）
     if chart_type == "timeline":
         items = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
         if not items:
@@ -382,7 +447,6 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
         canvas.alpha_composite(overlay)
         return
 
-    # 3. 多列半透明磨砂并排卡片（格式：标题1:内容1|标题2:内容2|标题3:内容3）
     if chart_type == "card":
         cards = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
         if not cards:
@@ -396,7 +460,6 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
             cx1 = area_left + i * (card_w + gap)
             cx2 = cx1 + card_w
             accent = (245, 166, 35, 235) if i == count - 1 else (56, 142, 245, 235)
-            # 半透明深色底，透出底层插画纹理
             draw.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=16, fill=(15, 20, 30, 195), outline=accent, width=3)
             draw.rounded_rectangle([cx1, card_top, cx2, card_top + 68], radius=16, fill=accent)
             draw.text((cx1 + 20, card_top + 16), c_title.strip(), fill=(255, 255, 255, 255), font=font_sm)
@@ -410,7 +473,6 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
         canvas.alpha_composite(overlay)
         return
 
-    # 4. 柱状图 / 折线图（仅解析纯数值）
     pairs = []
     for seg in chart_data.split(","):
         if "=" in seg:
@@ -461,7 +523,7 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
 
 
 def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) -> bytes:
-    """将【底层背景 + 中层图表 + 顶层预设人物 + 标题大字】合成为预览图"""
+    """将【底层背景（插画或Pexels首帧）+ 中层图表 + 顶层预设人物 + 标题大字】合成为预览图"""
     w, h = size
     if bg_bytes:
         bg_img = Image.open(BytesIO(bg_bytes)).convert("RGB").resize((w, h))
@@ -526,6 +588,28 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
     return out_buf.getvalue()
 
 
+def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: str, px_key: str, ms_size: str, px_orient: str, pick_offset: int = 0):
+    """根据前缀自动路由：dark_grid / px:视频检索 / 魔搭AI生图"""
+    clean_p = bg_prompt.strip()
+    if not clean_p or clean_p == "dark_grid":
+        st.session_state["bg_raw_cache"][idx] = None
+        st.session_state["px_video_cache"].pop(idx, None)
+        return
+
+    if clean_p.lower().startswith(("px:", "px：")):
+        if not px_key:
+            raise RuntimeError("未检测到 Pexels API Key（请在 Secrets 中配置 PEXELS_API_KEY）")
+        mp4_bytes, frame_bytes = fetch_pexels_video(clean_p, px_key, orientation=px_orient, pick_offset=pick_offset)
+        st.session_state["px_video_cache"][idx] = mp4_bytes
+        st.session_state["bg_raw_cache"][idx] = frame_bytes if frame_bytes else None
+    else:
+        if not ms_key:
+            raise RuntimeError("未检测到魔搭 API Key（请在 Secrets 中配置 MODELSCOPE_API_KEY）")
+        raw_bg = call_modelscope_image(clean_p, ms_model, ms_key, ms_size)
+        st.session_state["bg_raw_cache"][idx] = raw_bg
+        st.session_state["px_video_cache"].pop(idx, None)
+
+
 # ==============================================================================
 # 🎨 【Streamlit 样式与侧边栏】
 # ==============================================================================
@@ -549,9 +633,14 @@ available_prompts = fetch_prompts_from_sheet()
 char_list, char_summary = scan_available_characters()
 detected_font = find_chinese_font_path()
 MODELSCOPE_KEY = get_secret_multi(["MODELSCOPE_API_KEY", "MODELSCOPE_TOKEN", "modelscope_api_key", "MODELSCOPE_KEY"])
+PEXELS_KEY = get_secret_multi(["PEXELS_API_KEY", "PEXELS_KEY", "pexels_api_key", "PX_API_KEY"])
 
 if "bg_raw_cache" not in st.session_state:
     st.session_state["bg_raw_cache"] = {}
+if "px_video_cache" not in st.session_state:
+    st.session_state["px_video_cache"] = {}
+if "px_offset_map" not in st.session_state:
+    st.session_state["px_offset_map"] = {}
 if "visual_cache" not in st.session_state:
     st.session_state["visual_cache"] = {}
 
@@ -582,7 +671,7 @@ with c_info2:
     if detected_font:
         st.caption(f"🔤 已加载中文字体：`{detected_font}`")
     else:
-        st.warning("⚠️ 未检测到中文字体文件，请检查 `fonts/` 或 `assets/` 目录。")
+        st.warning("⚠️ 未检测到中文字体文件，请检查 `assets/Fonts` 目录。")
 
 prompt_keys = list(available_prompts.keys()) if isinstance(available_prompts, dict) else []
 default_prompt_idx = prompt_keys.index("Motion分镜") if "Motion分镜" in prompt_keys else 0
@@ -614,6 +703,8 @@ with col_run:
             try:
                 process_and_append_motion(raw_story, current_prompt_text, selected_model)
                 st.session_state["bg_raw_cache"] = {}
+                st.session_state["px_video_cache"] = {}
+                st.session_state["px_offset_map"] = {}
                 st.session_state["visual_cache"] = {}
                 st.success("✅ 拆解完成！请在下方第 2 步生成并确认各分镜视觉画面。")
                 time.sleep(0.8)
@@ -628,6 +719,8 @@ with col_clear:
         try:
             clear_motion_sheet()
             st.session_state["bg_raw_cache"] = {}
+            st.session_state["px_video_cache"] = {}
+            st.session_state["px_offset_map"] = {}
             st.session_state["visual_cache"] = {}
             st.toast("已清空并重置 motion-Script 表头")
             time.sleep(0.5)
@@ -638,32 +731,41 @@ with col_clear:
 st.divider()
 
 # ------------------------------------------------------------------------------
-# 第二部分：视觉画面生成与单镜预览（接入魔搭 API，支持单镜微调重做）
+# 第二部分：视觉画面生成与单镜预览（魔搭生图 + Pexels视频 + 图表立绘合成）
 # ------------------------------------------------------------------------------
 h_c1, h_c2 = st.columns([4, 1])
 with h_c1:
-    st.subheader("2. 视觉画面生成与单镜确认（魔搭 AI 生图 + 图表立绘合成）")
+    st.subheader("2. 视觉画面生成与单镜确认（AI 插画 / Pexels 实拍视频 + 图表合成）")
 with h_c2:
     if st.button("🔄 同步最新表格", use_container_width=True):
         fetch_motion_records.clear()
         st.rerun()
 
-if MODELSCOPE_KEY:
-    st.success("✅ 已加载魔搭（ModelScope）API 密钥")
-else:
-    st.warning("⚠️ 未在 Secrets 中检测到魔搭密钥（请确认变量名为 `MODELSCOPE_API_KEY`），当前仅能预览纯网格底图。")
+k_c1, k_c2 = st.columns(2)
+with k_c1:
+    if MODELSCOPE_KEY:
+        st.success("✅ 已连接魔搭（ModelScope）生图引擎")
+    else:
+        st.warning("⚠️ 未检测到 `MODELSCOPE_API_KEY`")
+with k_c2:
+    if PEXELS_KEY:
+        st.success("✅ 已连接 Pexels（`px:`）实拍视频引擎")
+    else:
+        st.warning("⚠️ 未检测到 `PEXELS_API_KEY`（使用 `px:` 检索时需配置）")
 
 c_ms1, c_ms2 = st.columns([2, 1])
 with c_ms1:
     chosen_ms_model = st.selectbox(
-        "选择魔搭生图模型",
+        "选择魔搭生图模型（非 px: 镜头使用）",
         list(MODELSCOPE_IMG_MODELS.keys()),
         format_func=lambda k: MODELSCOPE_IMG_MODELS[k],
     )
 with c_ms2:
     aspect_choice = st.selectbox("画面比例", ["16:9 (横屏 1280x720)", "9:16 (竖屏 720x1280)"])
-    target_size = (1280, 720) if "16:9" in aspect_choice else (720, 1280)
-    ms_size_str = "1280x720" if "16:9" in aspect_choice else "720x1280"
+    is_landscape = "16:9" in aspect_choice
+    target_size = (1280, 720) if is_landscape else (720, 1280)
+    ms_size_str = "1280x720" if is_landscape else "720x1280"
+    px_orient_str = "landscape" if is_landscape else "portrait"
 
 try:
     motion_records = fetch_motion_records()
@@ -671,20 +773,19 @@ try:
         st.session_state["script_data"] = motion_records
         st.session_state["shared_script_df"] = pd.DataFrame(motion_records)
 
-        if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的背景与合成预览", type="primary", use_container_width=True):
+        if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的素材与合成预览", type="primary", use_container_width=True):
             progress = st.progress(0)
             status = st.empty()
             for idx, row in enumerate(motion_records):
                 seq = row.get("序号", idx + 1)
                 bg_prompt = st.session_state.get(f"edit_bg_{idx}", str(row.get("背景提示词", "dark_grid"))).strip()
-                status.info(f"正在生成第 {idx + 1}/{len(motion_records)} 镜（序号 {seq}）...")
+                status.info(f"正在处理第 {idx + 1}/{len(motion_records)} 镜（序号 {seq}）...")
 
                 try:
-                    if bg_prompt and bg_prompt != "dark_grid" and MODELSCOPE_KEY:
-                        raw_bg = call_modelscope_image(bg_prompt, chosen_ms_model, MODELSCOPE_KEY, ms_size_str)
-                        st.session_state["bg_raw_cache"][idx] = raw_bg
-                    else:
-                        st.session_state["bg_raw_cache"][idx] = None
+                    offset = st.session_state["px_offset_map"].get(idx, 0)
+                    generate_single_scene_bg(
+                        idx, bg_prompt, chosen_ms_model, MODELSCOPE_KEY, PEXELS_KEY, ms_size_str, px_orient_str, offset
+                    )
 
                     latest_row = dict(row)
                     latest_row["背景提示词"] = bg_prompt
@@ -697,17 +798,18 @@ try:
                     comp_bytes = compose_motion_frame(latest_row, st.session_state["bg_raw_cache"].get(idx), target_size)
                     st.session_state["visual_cache"][idx] = comp_bytes
                 except Exception as e:
-                    st.error(f"第 {seq} 镜生成失败：{e}")
+                    st.error(f"第 {seq} 镜处理失败：{e}")
 
                 progress.progress((idx + 1) / len(motion_records))
-            status.success("全部镜头画面生成完毕！请逐镜检查预览，不满意可单独修改重绘。")
+            status.success("全部镜头素材与预览生成完毕！请逐镜检查，不满意可单独修改重做。")
 
         st.markdown("---")
         for idx, row in enumerate(motion_records):
             seq = str(row.get("序号", idx + 1)).strip()
             desc = str(row.get("片段", "")).strip()
             has_img = idx in st.session_state["visual_cache"]
-            badge = "✅ 已生成预览" if has_img else "⚪ 待生成画面"
+            has_vid = idx in st.session_state["px_video_cache"]
+            badge = "🎬 已加载Pexels视频" if has_vid else ("✅ 已生成画面预览" if has_img else "⚪ 待生成素材")
 
             with st.expander(f"🎞️ 镜头 {seq} ｜ {desc} ｜ {badge}", expanded=True):
                 col_prev, col_ctrl = st.columns([1.3, 1.7])
@@ -715,12 +817,15 @@ try:
                 with col_prev:
                     if has_img:
                         st.image(st.session_state["visual_cache"][idx], use_container_width=True)
+                        if has_vid:
+                            with st.expander("▶️ 播放原始 Pexels 背景视频片段", expanded=False):
+                                st.video(st.session_state["px_video_cache"][idx])
                     else:
-                        st.info("尚未生成此镜画面，点击右侧按钮生成预览。")
+                        st.info("尚未生成此镜素材，点击右侧按钮生成预览。")
 
                 with col_ctrl:
                     new_bg = st.text_area(
-                        "背景提示词（填 dark_grid 则为纯网格底图）",
+                        "背景提示词（支持 dark_grid / px:英文关键词 / 中文插画描述）",
                         value=str(row.get("背景提示词", "dark_grid")),
                         height=68,
                         key=f"edit_bg_{idx}",
@@ -751,14 +856,15 @@ try:
 
                     b_regen_all, b_recomp = st.columns(2)
                     with b_regen_all:
-                        if st.button("🔄 重绘 AI 背景并合成", key=f"regen_bg_{idx}", use_container_width=True):
-                            with st.spinner(f"正在重新生成镜头 {seq} 的背景..."):
+                        btn_label = "🔄 重搜/换一个背景视频" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 重绘 AI 背景并合成"
+                        if st.button(btn_label, key=f"regen_bg_{idx}", use_container_width=True):
+                            with st.spinner(f"正在更新镜头 {seq} 的底层素材..."):
                                 try:
-                                    if new_bg.strip() and new_bg.strip() != "dark_grid" and MODELSCOPE_KEY:
-                                        raw_bg = call_modelscope_image(new_bg.strip(), chosen_ms_model, MODELSCOPE_KEY, ms_size_str)
-                                        st.session_state["bg_raw_cache"][idx] = raw_bg
-                                    else:
-                                        st.session_state["bg_raw_cache"][idx] = None
+                                    next_offset = st.session_state["px_offset_map"].get(idx, 0) + 1
+                                    st.session_state["px_offset_map"][idx] = next_offset
+                                    generate_single_scene_bg(
+                                        idx, new_bg, chosen_ms_model, MODELSCOPE_KEY, PEXELS_KEY, ms_size_str, px_orient_str, next_offset
+                                    )
 
                                     updated_row = {
                                         "背景提示词": new_bg,
@@ -773,7 +879,7 @@ try:
                                     )
                                     st.rerun()
                                 except Exception as e:
-                                    st.error(f"重绘失败：{e}")
+                                    st.error(f"更新素材失败：{e}")
 
                     with b_recomp:
                         if st.button("⚡ 仅刷新文字/图表排版", key=f"recomp_{idx}", use_container_width=True):
@@ -791,7 +897,7 @@ try:
                             st.rerun()
 
         if len(st.session_state["visual_cache"]) == len(motion_records):
-            st.success("🎉 所有分镜画面已全部生成并缓存！请前往左侧边栏 **`voice`** 页面生成配音。")
+            st.success("🎉 所有分镜画面与视频素材已全部缓存就绪！请前往左侧边栏 **`voice`** 页面生成配音。")
     else:
         st.info("`motion-Script` 表格当前为空，请在上方输入草稿文案并点击解析。")
 except Exception as e:

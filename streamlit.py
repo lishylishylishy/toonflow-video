@@ -70,20 +70,14 @@ def get_secret_multi(keys: list[str], default=""):
 
 
 def find_chinese_font_path() -> str | None:
-    """自动扫描 fonts/、assets/fonts/、assets/ 及根目录下的中文字体文件"""
-    search_dirs = ["fonts", os.path.join("assets", "fonts"), "assets", "."]
-    for d in search_dirs:
-        if not os.path.isdir(d):
+    """递归扫描 assets/ 及根目录下的所有字体文件（无视文件夹大小写）"""
+    for root_dir in ["assets", "."]:
+        if not os.path.exists(root_dir):
             continue
-        for fname in sorted(os.listdir(d)):
-            if fname.lower().endswith((".ttf", ".otf", ".ttc")):
-                return os.path.join(d, fname)
-    for sys_font in [
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    ]:
-        if os.path.exists(sys_font):
-            return sys_font
+        for dirpath, _, filenames in os.walk(root_dir):
+            for fname in sorted(filenames):
+                if fname.lower().endswith((".ttf", ".otf", ".ttc")):
+                    return os.path.join(dirpath, fname)
     return None
 
 

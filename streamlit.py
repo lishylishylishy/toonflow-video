@@ -53,7 +53,7 @@ RECOMMENDED_MODELS = {
 MODELSCOPE_IMG_MODELS = {
     "Tongyi-MAI/Z-Image-Turbo": "⚡ Z-Image-Turbo（魔搭 · 极速出图）",
     "Qwen/Qwen-Image-2512": "🎨 Qwen-Image-2512（魔搭 · 高清精绘）",
-    "black-forest-labs/FLUX.1-dev": "✨ FLUX.1-dev（魔搭 · 质感插画）",
+    "MiniMax/MiniMax-H3-Image": "✨ MiniMax-H3-Image（魔搭 · 大场景）",
 }
 
 

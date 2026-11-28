@@ -25,6 +25,7 @@ import requests
 # ==============================================================================
 SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
 SHEET_EMBED_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/htmlview"
+PEXELS_KEY = get_secret_multi(["PIXABAY_API_KEY", "PIXABAY_KEY", "PEXELS_API_KEY", "PX_API_KEY"])
 
 TAB_NAME_MOTION = "motion-Script"
 TAB_NAME_PROMPT = "prompt"
@@ -299,45 +300,46 @@ def extract_first_frame_ffmpeg(video_bytes: bytes) -> bytes:
 
 
 def fetch_pexels_video(query: str, api_key: str, orientation: str = "landscape", pick_offset: int = 0) -> tuple[bytes, bytes]:
-    """检索 Pexels 视频，返回 (mp4_bytes, first_frame_jpg_bytes)"""
+    """检索 Pixabay 视频（https://pixabay.com/api/videos/），返回 (mp4_bytes, first_frame_jpg_bytes)"""
     clean_query = re.sub(r"^px\s*[:：]\s*", "", query.strip(), flags=re.IGNORECASE)
-    url = "https://api.pexels.com/videos/search"
-    headers = {"Authorization": api_key}
+    url = "https://pixabay.com/api/videos/"
     params = {
-        "query": clean_query,
-        "orientation": orientation,
-        "size": "medium",
-        "per_page": 8,
+        "key": api_key,
+        "q": clean_query,
+        "video_type": "all",
+        "safesearch": "true",
+        "per_page": 10,
     }
-    resp = requests.get(url, headers=headers, params=params, timeout=25)
+    resp = requests.get(url, params=params, timeout=25)
     if resp.status_code != 200:
-        raise RuntimeError(f"Pexels 接口报错 ({resp.status_code}): {resp.text}")
+        raise RuntimeError(f"Pixabay 接口报错 ({resp.status_code}): {resp.text}")
 
-    videos = resp.json().get("videos", [])
-    if not videos:
-        raise RuntimeError(f"Pexels 未检索到关键词 '{clean_query}' 的相关视频，请换个英文词重试。")
+    hits = resp.json().get("hits", [])
+    if not hits:
+        raise RuntimeError(f"Pixabay 未检索到关键词 '{clean_query}' 的相关视频，请换个英文词重试。")
 
-    chosen_video = videos[pick_offset % len(videos)]
-    video_files = chosen_video.get("video_files", [])
-    mp4_files = [vf for vf in video_files if vf.get("file_type") == "video/mp4" and vf.get("link")]
-    if not mp4_files:
-        raise RuntimeError("所选 Pexels 条目无可用 MP4 链接")
+    chosen_video = hits[pick_offset % len(hits)]
+    videos_dict = chosen_video.get("videos", {})
 
-    # 优先挑选宽度在 720~1280 之间的高清流，兼顾清晰度与云端下载速度
-    mp4_files.sort(key=lambda x: abs((x.get("width") or 1280) - 1280))
-    download_url = mp4_files[0]["link"]
+    # 优先取 medium (720p/1080p) 或 large 高清 MP4 流，兼顾清晰度与下载速度
+    download_url = ""
+    for quality in ("medium", "large", "small"):
+        if videos_dict.get(quality, {}).get("url"):
+            download_url = videos_dict[quality]["url"]
+            break
+
+    if not download_url:
+        raise RuntimeError("所选 Pixabay 条目无可用 MP4 链接")
 
     vid_resp = requests.get(download_url, timeout=45)
     if vid_resp.status_code != 200:
-        raise RuntimeError("Pexels 视频文件下载失败")
+        raise RuntimeError("Pixabay 视频文件下载失败")
 
     mp4_bytes = vid_resp.content
     try:
         frame_bytes = extract_first_frame_ffmpeg(mp4_bytes)
     except Exception:
-        # 若抽帧异常，兜底下载 Pexels 自带的视频封面图
-        thumb_url = chosen_video.get("image", "")
-        frame_bytes = requests.get(thumb_url, timeout=20).content if thumb_url else b""
+        frame_bytes = b""
 
     return mp4_bytes, frame_bytes
 

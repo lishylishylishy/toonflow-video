@@ -23,14 +23,17 @@ SHEET_EMBED_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9tt
 
 TAB_NAME_MOTION = "motion-Script"
 TAB_NAME_PROMPT = "prompt"
+CHARACTER_DIR = os.path.join("assets", "characters")
 
 MOTION_HEADERS = [
     "序号",
     "片段",
     "片段时长",
-    "画面类型",
-    "画面数据",
-    "入场动效",
+    "背景提示词",
+    "图表类型",
+    "图表数据",
+    "出场人物",
+    "人物位置",
     "标题文字",
     "配音人物",
     "配音语气",
@@ -50,6 +53,26 @@ def get_secret(key, default=""):
         return st.secrets[key] if key in st.secrets else os.getenv(key, default)
     except Exception:
         return os.getenv(key, default)
+
+
+def scan_available_characters() -> tuple[list[str], str]:
+    """自动扫描 assets/characters/ 目录，返回可用角色-表情列表及 Prompt 注入文本"""
+    if not os.path.exists(CHARACTER_DIR):
+        return [], "暂无预设人物图片（请留空出场人物字段）"
+
+    available_items = []
+    for char_name in sorted(os.listdir(CHARACTER_DIR)):
+        char_path = os.path.join(CHARACTER_DIR, char_name)
+        if not os.path.isdir(char_path):
+            continue
+        for fname in sorted(os.listdir(char_path)):
+            if fname.lower().endswith((".png", ".webp")):
+                expr_name = os.path.splitext(fname)[0]
+                available_items.append(f"{char_name}-{expr_name}")
+
+    if not available_items:
+        return [], "暂无预设人物图片（请留空出场人物字段）"
+    return available_items, "、".join(available_items)
 
 
 def get_gspread_client():
@@ -118,7 +141,7 @@ def fetch_motion_records():
 
 
 def clear_motion_sheet():
-    """清空 motion-Script 现有数据并保留表头"""
+    """清空 motion-Script 现有数据并重置最新表头"""
     gc = get_gspread_client()
     sh = gc.open_by_url(SHEET_EDIT_URL)
     try:
@@ -188,7 +211,11 @@ def process_and_append_motion(raw_text, selected_prompt, model_name):
     sh = gc.open_by_url(SHEET_EDIT_URL)
     st.toast("⏳ 正在请求 AI 拆解 Motion 分镜...")
 
-    final_prompt = f"{selected_prompt}\n\n【草稿文案内容】：\n{raw_text}"
+    # 自动把仓库里的预设人物列表注入 Prompt
+    _, char_prompt_str = scan_available_characters()
+    injected_prompt = selected_prompt.replace("{AVAILABLE_CHARACTERS}", char_prompt_str)
+
+    final_prompt = f"{injected_prompt}\n\n【草稿文案内容】：\n{raw_text}"
     result_data = call_gemini_json(final_prompt, model_name)
 
     motion_new = (
@@ -202,7 +229,6 @@ def process_and_append_motion(raw_text, selected_prompt, model_name):
 
     try:
         ws_motion = sh.worksheet(TAB_NAME_MOTION)
-        # 若表头为空则补写表头
         if not ws_motion.row_values(1):
             ws_motion.append_row(MOTION_HEADERS)
     except Exception:
@@ -236,6 +262,7 @@ st.markdown(
 )
 
 available_prompts = fetch_prompts_from_sheet()
+char_list, char_summary = scan_available_characters()
 
 with st.sidebar:
     st.header("📊 Google 表格数据")
@@ -254,7 +281,12 @@ st.divider()
 # ------------------------------------------------------------------------------
 # 第一部分：草稿解析 -> 写入 motion-Script
 # ------------------------------------------------------------------------------
-st.subheader("1. 草稿拆解（生成 Motion 分镜）")
+st.subheader("1. 草稿拆解（生成三层 Motion 分镜）")
+
+if char_list:
+    st.caption(f"🧍 已自动加载仓库预设人物（共 {len(char_list)} 个动作）：`{char_summary}`")
+else:
+    st.caption("🧍 提示：当前 `assets/characters/` 目录为空，上传透明底 PNG 后 AI 将自动调用人物立绘。")
 
 prompt_keys = list(available_prompts.keys()) if isinstance(available_prompts, dict) else []
 default_prompt_idx = prompt_keys.index("Motion分镜") if "Motion分镜" in prompt_keys else 0
@@ -304,10 +336,10 @@ with col_run:
             st.warning("请先输入草稿文案。")
 
 with col_clear:
-    if st.button("🗑️ 清空旧分镜表", use_container_width=True, help="开始新视频前清空 motion-Script 旧数据"):
+    if st.button("🗑️ 清空并重置表头", use_container_width=True, help="清空 motion-Script 旧数据并更新为最新 13 列表头"):
         try:
             clear_motion_sheet()
-            st.toast("已清空 motion-Script 表格")
+            st.toast("已清空并重置 motion-Script 表头")
             time.sleep(0.5)
             st.rerun()
         except Exception as e:
@@ -326,13 +358,12 @@ with h_c2:
         fetch_motion_records.clear()
         st.rerun()
 
-st.caption("提示：你可以在左侧（或新标签页）打开 Google 表格直接修改文字、图表数据或动效，改完点击右上角 **「🔄 同步最新表格」** 确认无误后，前往左侧边栏 **`voice`** 页面生成配音。")
+st.caption("提示：在 Google 表格修改后，点击右上角 **「🔄 同步最新表格」** 确认无误，即可前往左侧边栏 **`voice`** 页面生成配音。")
 
 try:
     motion_records = fetch_motion_records()
     if motion_records:
         df_motion = pd.DataFrame(motion_records)
-        # 同步存入 session_state，方便切到 voice 页面时直接读取
         st.session_state["script_data"] = motion_records
         st.session_state["shared_script_df"] = df_motion
 

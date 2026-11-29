@@ -1107,7 +1107,6 @@ for idx, row in enumerate(records):
     valid_sfx_bytes = None
 
     if sfx_prompt and sfx_prompt.lower() != "none":
-        sfx_required_count += 1
         disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
 
         # 1. 优先按提示词精准匹配内存或磁盘缓存
@@ -1131,7 +1130,6 @@ for idx, row in enumerate(records):
 
         if _is_valid_audio_bytes(cand_bytes):
             valid_sfx_bytes = cand_bytes
-            sfx_ready_count += 1
             with open(disk_file, "wb") as _df:
                 _df.write(valid_sfx_bytes)
             _store.setdefault("sfx_cache", {})[idx] = {"bytes": valid_sfx_bytes, "prompt": sfx_prompt}

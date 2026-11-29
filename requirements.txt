@@ -1,8 +1,12 @@
-streamlit
+streamlit==1.39.0
+requests
+pillow
+edge-tts
+numpy
+streamlit-drawable-canvas
 requests
 gspread
 google-api-python-client
 google-auth
 gradio_client
 soundfile
-streamlit-drawable-canvas-fix

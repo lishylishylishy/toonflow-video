@@ -1161,6 +1161,7 @@ try:
                                         stroke_width=brush_w,
                                         stroke_color="rgba(255, 80, 80, 0.55)",
                                         background_image=canvas_bg,
+                                        return_image_data=True,
                                         update_streamlit=True,
                                         height=ch,
                                         width=cw,

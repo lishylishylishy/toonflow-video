@@ -355,11 +355,11 @@ def draw_metal_box(canvas: Image.Image, box: tuple, radius: int, rgb: tuple, a_t
     canvas.alpha_composite(patch, dest=(x1, y1))
 
 
-def draw_metal_line(d: ImageDraw.ImageDraw, pts: list, rgb: tuple, width: int = 6):
+def draw_metal_line(d: ImageDraw.ImageDraw, pts: list, rgb: tuple, width: int = 4):
     """金属光泽线条（外层金属柔光 + 阳极氧化主体 + 中心高光反光丝）"""
     r, g, b = rgb[:3]
     hi = (min(255, r + 110), min(255, g + 110), min(255, b + 110), 245)
-    d.line(pts, fill=(r, g, b, 85), width=width + 4)
+    d.line(pts, fill=(r, g, b, 85), width=width + 2)
     d.line(pts, fill=(r, g, b, 220), width=width)
     d.line(pts, fill=hi, width=max(2, width // 3))
 
@@ -484,7 +484,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             step = (last_x - first_x) // max(1, count - 1) if count > 1 else 0
 
             line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            draw_metal_line(ImageDraw.Draw(line_c), [(first_x, cy), (last_x, cy)], COLOR_THEME_PRIMARY, width=max(6, int(h * 0.009)))
+            draw_metal_line(ImageDraw.Draw(line_c), [(first_x, cy), (last_x, cy)], COLOR_THEME_PRIMARY, width=max(3, int(h * 0.004)))
             lbuf = BytesIO()
             line_c.save(lbuf, format="PNG")
             layers.append({"png": lbuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
@@ -591,7 +591,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
 
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], (150, 170, 200), width=max(4, int(h * 0.005)))
+            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], (150, 170, 200), width=max(2, int(h * 0.0025)))
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")
             layers.append({"png": abuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
@@ -608,7 +608,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     pts.append((px, py, label, disp_v, raw_v))
 
                 line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts], COLOR_THEME_PRIMARY, width=max(6, int(h * 0.008)))
+                draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts], COLOR_THEME_PRIMARY, width=max(3, int(h * 0.004)))
                 lbuf = BytesIO()
                 line_c.save(lbuf, format="PNG")
                 layers.append({"png": lbuf.getvalue(), "start": 0.50, "dir": "right", "cue": None})

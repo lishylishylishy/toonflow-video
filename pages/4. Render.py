@@ -719,10 +719,10 @@ def render_full_video(
                 sfx_path = os.path.join(tmpdir, f"sfx_{i}.audio")
                 with open(sfx_path, "wb") as f:
                     f.write(sc["sfx_bytes"])
-                audio_inputs.extend(["-i", sfx_path])
+                audio_inputs.extend(["-stream_loop", "-1", "-i", sfx_path])
                 filter_parts.append(
-                    f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume={sfx_volume}[s{in_idx}]"
-                )
+                    f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+            )
                 mix_labels.append(f"[s{in_idx}]")
                 in_idx += 1
 
@@ -981,6 +981,7 @@ bg_raw_cache = st.session_state.get("bg_raw_cache", {})
 visual_cache = st.session_state.get("visual_cache", {})
 px_video_cache = st.session_state.get("px_video_cache", {})
 sfx_final_cache = st.session_state.get("sfx_final_cache", {})
+sfx_cache = st.session_state.get("sfx_cache", {})
 
 voice_cache = dict(st.session_state.get("voice_cache", {}))
 if not voice_cache and st.session_state.get("audio_cache"):
@@ -1013,6 +1014,7 @@ st.markdown("### 1. 全流程素材就绪检查")
 ready_scenes = []
 missing_visual = []
 missing_voice = []
+missing_sfx = []
 
 last_raw_bg = None
 last_px_video = None
@@ -1072,7 +1074,12 @@ for idx, row in enumerate(records):
         Image.new("RGB", (1920, 1080), (15, 20, 28)).save(buf, format="JPEG")
         vis_bytes = buf.getvalue()
 
-    sfx_item = sfx_final_cache.get(idx)
+    sfx_prompt = str(row.get("背景音", "")).strip()
+    sfx_item = sfx_final_cache.get(idx) or sfx_cache.get(idx)
+    has_sfx = isinstance(sfx_item, dict) and bool(sfx_item.get("bytes"))
+    if sfx_prompt and sfx_prompt.lower() != "none" and not has_sfx:
+        missing_sfx.append(seq)
+
     ready_scenes.append({
         "idx": idx,
         "seq": seq,
@@ -1082,22 +1089,25 @@ for idx, row in enumerate(records):
         "visual_bytes": vis_bytes,
         "px_video_bytes": cur_px_video,
         "voice_bytes": v_bytes,
-        "sfx_bytes": sfx_item["bytes"] if sfx_item else None,
+        "sfx_bytes": sfx_item["bytes"] if has_sfx else None,
         "voice_text": str(row.get("配音文字", "")).strip(),
     })
 
 total_video_sec = sum(s["duration"] for s in ready_scenes)
 
-m1, m2, m3, m4 = st.columns(4)
+m1, m2, m3, m4, m5 = st.columns(5)
 m1.metric("总分镜数", f"{len(ready_scenes)} 镜")
 m2.metric("视觉画面就绪", f"{len(ready_scenes) - len(missing_visual)} / {len(ready_scenes)}")
 m3.metric("精确配音就绪", f"{len(ready_scenes) - len(missing_voice)} / {len(ready_scenes)}")
-m4.metric("成片预计总时长", f"{total_video_sec:.1f} 秒")
+m4.metric("环境音就绪", f"{len(ready_scenes) - len(missing_sfx)} / {len(ready_scenes)}")
+m5.metric("成片预计总时长", f"{total_video_sec:.1f} 秒")
 
 if missing_visual:
     st.warning(f"⚠️ 镜头 {', '.join(missing_visual)} 尚未在第一页生成专属画面（合成时将自动沿用上一镜背景）。")
 if missing_voice:
     st.warning(f"⚠️ 镜头 {', '.join(missing_voice)} 尚未在第二页生成配音（合成时将暂用静音填充）。")
+if missing_sfx:
+    st.warning(f"⚠️ 镜头 {', '.join(missing_sfx)} 尚未在第三页生成环境音（合成时该镜将无环境底噪）。")
 
 # 2. 成片渲染参数配置
 st.markdown("---")

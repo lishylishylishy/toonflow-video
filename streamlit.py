@@ -1052,7 +1052,7 @@ try:
 
                         raw_bg_bytes = st.session_state["bg_raw_cache"].get(idx)
                         if raw_bg_bytes:
-                            with st.expander("✨ 电影感局部微动工坊（自由涂抹 · 零扭曲）", expanded=False):
+                            if st.toggle("✨ 电影感局部微动工坊（自由涂抹 · 零扭曲）", value=False, key=f"open_motion_{idx}"):
                                 mask_rgba = None
                                 x_rng, y_rng = (36, 62), (35, 68)
 

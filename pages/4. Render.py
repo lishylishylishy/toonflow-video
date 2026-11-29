@@ -399,13 +399,12 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 base_canvas.alpha_composite(char_img, dest=(cx, h - target_h))
                 break
 
-title_raw = str(row.get("标题文字", "")).strip()
+    title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
         font_lg = get_chinese_font(int(h * TITLE_FONT_RATIO), is_title=True)
         font_sub = get_chinese_font(int(h * SUBTITLE_FONT_RATIO), is_title=False)
         parts = title_raw.split("|")
 
-        # 先拆词并计算主标题总宽度，方便 bubble 类型精确居中
         tokens = []
         total_title_w = 0
         for token in re.split(r"(\[.*?\])", parts[0]):

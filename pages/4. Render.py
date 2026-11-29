@@ -653,20 +653,20 @@ def render_full_video(
 
                 next_pad = f"bg{v_in_idx}"
                 if lyr.get("dir") == "right":
-                    x_expr = f"if(lt({dt},{snap:.3f}),-{int(w*0.045)}*pow(1-{p},3),0)"
+                    x_expr = f"if(between({dt},0,{snap:.3f}),-{int(w*0.045)}*pow(1-{p},3),0)"
                     y_expr = "0"
                     vf_chains.append(
                         f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
                 else:
                     amp = CARD_BOUNCE_AMP
-                    s_expr = f"if(lt({dt},{snap:.3f}),1-{amp:.2f}*exp(-6.5*{p})*cos(13.5*{p}),1)"
+                    s_expr = f"if(between({dt},0,{snap:.3f}),1-{amp:.2f}*exp(-6.5*{p})*cos(13.5*{p}),1)"
                     dx_wobble = f"{int(w*0.015*(amp/0.32))}*exp(-6.0*{p})*sin(16.0*{p})"
                     dy_bounce = f"{int(h*0.055)}*exp(-6.0*{p})*cos(11.0*{p})"
-                    dy_breath = f"{breath_px:.1f}*sin((t-{t0+snap:.2f})*2.5)"
+                    dy_breath = f"if(gt(t,{t0+snap:.2f}),{breath_px:.1f}*sin((t-{t0+snap:.2f})*2.5),0)"
 
-                    x_expr = f"{cx:.1f}*(1-({s_expr}))+if(lt({dt},{snap:.3f}),{dx_wobble},0)"
-                    y_expr = f"{cy:.1f}*(1-({s_expr}))+if(lt({dt},{snap:.3f}),{dy_bounce},{dy_breath})"
+                    x_expr = f"{cx:.1f}*(1-({s_expr}))+if(between({dt},0,{snap:.3f}),{dx_wobble},0)"
+                    y_expr = f"{cy:.1f}*(1-({s_expr}))+if(between({dt},0,{snap:.3f}),{dy_bounce},{dy_breath})"
 
                     scaled_pad = f"fgs{v_in_idx}"
                     vf_chains.append(

@@ -52,7 +52,7 @@ CAPTION_MARGIN_V_RATIO = 0.012                  # 字幕距离画面最底部的
 
 # 6. 卡片动效速度与出场节奏（Q弹放大 + 微晃）
 CARD_ANIM_SPEED = 0.60                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
-CARD_BOUNCE_AMP = 0.40                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
+CARD_BOUNCE_AMP = 0.32                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
 CARD_BREATH_PX = 0.0                            # 卡片定住后的上下微幅呼吸浮动像素（0=完全静止，3.5=柔和呼吸感）
 CARD_TIMELINE_SPAN = 0.65                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.65 = 前65%时间平均分配）
 
@@ -68,6 +68,7 @@ DEFAULT_KEN_BURNS = False                       # 是否默认开启背景图微
 @st.cache_resource
 def get_global_store() -> dict:
     return {
+        "script_data": [],
         "bg_raw_cache": {},
         "px_video_cache": {},
         "px_offset_map": {},
@@ -79,6 +80,70 @@ def get_global_store() -> dict:
         "final_rendered_mp4": None,
     }
 
+
+def _norm_seq_id(row: dict, fallback_idx: int) -> str:
+    """标准化分镜序号（如 '1'、'1.0'、' 8 ' 统一转为 '1'、'8'）"""
+    raw = str(row.get("序号", "")).strip()
+    if not raw:
+        return str(fallback_idx + 1)
+    try:
+        if float(raw).is_integer():
+            return str(int(float(raw)))
+    except ValueError:
+        pass
+    return raw
+
+
+def sync_sheet_and_retag_caches() -> list[dict]:
+    """
+    重新从 Google 表格抓取最新分镜，并根据【序号】自动为已生成的图文、视频、配音、音效重新打标签，
+    确保插入新行或调整顺序时，前面页面生成的素材全部保留并自动对齐到新位置。
+    """
+    old_records = st.session_state.get("script_data") or _store.get("script_data") or []
+    new_records = fetch_motion_records()
+
+    indexed_cache_keys = [
+        "bg_raw_cache",
+        "px_video_cache",
+        "px_offset_map",
+        "visual_cache",
+        "voice_cache",
+        "sfx_cache",
+        "sfx_final_cache",
+    ]
+
+    if old_records:
+        # 1. 按旧分镜的【序号】打包所有已生成的素材
+        tagged_assets = {}
+        for old_idx, old_row in enumerate(old_records):
+            seq_key = _norm_seq_id(old_row, old_idx)
+            bucket = {}
+            for cname in indexed_cache_keys:
+                cdict = _store.get(cname) or st.session_state.get(cname) or {}
+                if old_idx in cdict:
+                    bucket[cname] = cdict[old_idx]
+            if bucket:
+                tagged_assets[seq_key] = bucket
+
+        # 2. 按新表格的【序号】重新贴上新的索引标签
+        for cname in indexed_cache_keys:
+            old_dict = _store.get(cname) or st.session_state.get(cname) or {}
+            # 保留非数字键（若有），数字键按新序号重排
+            rebuilt = {k: v for k, v in old_dict.items() if not isinstance(k, int)}
+            for new_idx, new_row in enumerate(new_records):
+                new_seq = _norm_seq_id(new_row, new_idx)
+                if new_seq in tagged_assets and cname in tagged_assets[new_seq]:
+                    rebuilt[new_idx] = tagged_assets[new_seq][cname]
+
+            if cname not in _store or not isinstance(_store[cname], dict):
+                _store[cname] = {}
+            _store[cname].clear()
+            _store[cname].update(rebuilt)
+            st.session_state[cname] = _store[cname]
+
+    _store["script_data"] = new_records
+    st.session_state["script_data"] = new_records
+    return new_records
 
 _store = get_global_store()
 for _k, _v in _store.items():
@@ -789,14 +854,24 @@ def render_full_video(
 # ==============================================================================
 # 🖥️ 【UI 界面渲染】
 # ==============================================================================
-st.title("🎞️ 全自动视频合成中心（成片渲染）")
-st.caption("自动整合第 1 页视觉画面/实拍视频、第 2 页精确配音、第 3 页环境音效与自动字幕，一键输出 1080p 高清 MP4。")
+col_title, col_sync = st.columns([4, 1])
+with col_title:
+    st.title("🎞️ 全自动视频合成中心（成片渲染）")
+    st.caption("自动整合第 1 页视觉画面/实拍视频、第 2 页精确配音、第 3 页环境音效与自动字幕，一键输出 1080p 高清 MP4。")
+with col_sync:
+    st.write("")
+    if st.button("🔄 抓取最新表格", help="从 Google 表格同步最新增删改，并按【序号】自动重排已生成的图文和音频，不丢失任何缓存", use_container_width=True):
+        try:
+            with st.spinner("正在同步表格并按序号重排素材标签..."):
+                sync_sheet_and_retag_caches()
+            st.rerun()
+        except Exception as e:
+            st.error(f"同步失败：{e}")
 
-records = st.session_state.get("script_data", [])
+records = st.session_state.get("script_data") or _store.get("script_data") or []
 if not records:
     try:
-        records = fetch_motion_records()
-        st.session_state["script_data"] = records
+        records = sync_sheet_and_retag_caches()
     except Exception as e:
         st.error(f"未能加载分镜数据，请先在第一页解析草稿：{e}")
 

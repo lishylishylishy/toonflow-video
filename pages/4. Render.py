@@ -370,7 +370,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         by = int(h * 0.14)
         bw = min(int(w * 0.42), max(int(w * 0.22), len(chart_data) * int(h * 0.042) + int(w * 0.05)))
         bh = int(h * 0.088)
-        d.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(*COLOR_THEME_ACCENT, 245))
+        draw_metal_box(c, (bx, by, bx + bw, by + bh), bh // 2, COLOR_THEME_PRIMARY, a_top=185, a_bot=85)
         d.text((bx + int(w * 0.022), by + int(bh * 0.22)), chart_data, fill=COLOR_TITLE_MAIN, font=font_md)
         buf = BytesIO()
         c.save(buf, format="PNG")
@@ -388,7 +388,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             step = (last_x - first_x) // max(1, count - 1) if count > 1 else 0
 
             line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            ImageDraw.Draw(line_c).line([(first_x, cy), (last_x, cy)], fill=(*COLOR_THEME_PRIMARY, 235), width=max(5, int(h * 0.008)))
+            draw_metal_line(ImageDraw.Draw(line_c), [(first_x, cy), (last_x, cy)], COLOR_THEME_PRIMARY, width=max(6, int(h * 0.009)))
             lbuf = BytesIO()
             line_c.save(lbuf, format="PNG")
             layers.append({"png": lbuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
@@ -406,12 +406,12 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 cw_ss = card_w * ss
                 r_ss = dot_r * ss
 
-                d.ellipse(
-                    [px - r_ss, cy_ss - r_ss, px + r_ss, cy_ss + r_ss],
-                    fill=(*COLOR_THEME_ACCENT, 255),
-                    outline=(255, 255, 255, 255),
-                    width=max(4, int(h * 0.004 * ss)),
-                )
+                pr, pg, pb = COLOR_THEME_PRIMARY
+                rim_c = (min(255, pr + 95), min(255, pg + 95), min(255, pb + 95), 245)
+                d.ellipse([px - r_ss, cy_ss - r_ss, px + r_ss, cy_ss + r_ss], fill=(pr, pg, pb, 85), outline=rim_c, width=max(4, int(h * 0.004 * ss)))
+                d.ellipse([px - int(r_ss * 0.62), cy_ss - int(r_ss * 0.62), px + int(r_ss * 0.62), cy_ss + int(r_ss * 0.62)], fill=(18, 25, 38, 235), outline=rim_c, width=max(3, int(h * 0.003 * ss)))
+                d.ellipse([px - int(r_ss * 0.28), cy_ss - int(r_ss * 0.28), px + int(r_ss * 0.28), cy_ss + int(r_ss * 0.28)], fill=rim_c)
+
                 font_sm_2x = get_chinese_font(int(h * CARD_FONT_RATIO * ss), is_title=False)
                 font_xs_2x = get_chinese_font(int(h * TIMELINE_DESC_RATIO * ss), is_title=False)
 
@@ -421,12 +421,14 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     fill=COLOR_TITLE_HIGHLIGHT,
                     font=font_sm_2x,
                 )
-                d.rounded_rectangle(
-                    [px - cw_ss // 2, cy_ss + box_top_offset * ss, px + cw_ss // 2, cy_ss + box_bottom_offset * ss],
-                    radius=int(h * 0.016 * ss),
-                    fill=(18, 25, 38, 225),
-                    outline=(*COLOR_THEME_ACCENT, 210),
-                    width=max(3, int(h * 0.003 * ss)),
+                draw_metal_box(
+                    c,
+                    (px - cw_ss // 2, cy_ss + box_top_offset * ss, px + cw_ss // 2, cy_ss + box_bottom_offset * ss),
+                    int(h * 0.016 * ss),
+                    (26, 38, 58),
+                    a_top=205,
+                    a_bot=130,
+                    border_w=max(3, int(h * 0.003 * ss)),
                 )
                 desc_str = desc.strip()
                 chars_per_line = max(5, (card_w - int(w * 0.02)) // int(h * TIMELINE_DESC_RATIO * 1.05))
@@ -459,9 +461,8 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 d = ImageDraw.Draw(c)
                 cx1 = area_left + i * (card_w + gap)
                 cx2 = cx1 + card_w
-                accent = (*COLOR_THEME_PRIMARY, 245)
-                d.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=int(h * 0.022), fill=(15, 20, 30, 220), outline=accent, width=max(3, int(h * 0.004)))
-                d.rounded_rectangle([cx1, card_top, cx2, card_top + header_h], radius=int(h * 0.022), fill=accent)
+                draw_metal_box(c, (cx1, card_top, cx2, card_bottom), int(h * 0.018), (22, 32, 48), a_top=210, a_bot=140, border_w=max(3, int(h * 0.004)))
+                draw_metal_box(c, (cx1, card_top, cx2, card_top + header_h), int(h * 0.018), COLOR_THEME_PRIMARY, a_top=165, a_bot=65, border_w=max(2, int(h * 0.003)))
                 d.text((cx1 + int(w * 0.014), card_top + int(header_h * 0.24)), c_title.strip(), fill=COLOR_TITLE_MAIN, font=font_sm)
                 body_str = c_body.strip()
                 line_len = max(5, (card_w - int(w * 0.028)) // int(h * CARD_FONT_RATIO * 1.05))
@@ -492,23 +493,54 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
 
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            ImageDraw.Draw(axis_c).line([(area_left, area_bottom), (area_right, area_bottom)], fill=(180, 195, 215, 220), width=max(3, int(h * 0.004)))
+            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], (150, 170, 200), width=max(4, int(h * 0.005)))
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")
             layers.append({"png": abuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
 
             count = len(pairs)
-            bar_w = min(int(w * 0.09), int(area_w / (count * 1.8)))
-            gap = (area_w - bar_w * count) // (count + 1)
-            for i, (label, val, disp_v, raw_v) in enumerate(pairs):
-                c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                d = ImageDraw.Draw(c)
-                bx = area_left + gap + i * (bar_w + gap)
-                ratio_h = (val / max_val) * 0.82 if (has_nums and val is not None) else 0.68
-                bh = max(int(h * 0.03), int(ratio_h * area_h))
-                by = area_bottom - bh
-                color = resolve_bar_color(label, raw_v, is_last=(i == count - 1))
-                d.rounded_rectangle([bx, by, bx + bar_w, area_bottom], radius=int(h * 0.011), fill=color)
+            if chart_type == "line" and count >= 2:
+                step_x = (area_w - int(w * 0.12)) // max(1, count - 1)
+                start_x = area_left + int(w * 0.06)
+                pts = []
+                for i, (label, val, disp_v, raw_v) in enumerate(pairs):
+                    px = start_x + i * step_x
+                    ratio_h = (val / max_val) * 0.78 if (has_nums and val is not None) else (0.35 + 0.45 * (i / max(1, count - 1)))
+                    py = area_bottom - max(int(h * 0.05), int(ratio_h * area_h))
+                    pts.append((px, py, label, disp_v, raw_v))
+
+                line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts], COLOR_THEME_PRIMARY, width=max(6, int(h * 0.008)))
+                lbuf = BytesIO()
+                line_c.save(lbuf, format="PNG")
+                layers.append({"png": lbuf.getvalue(), "start": 0.50, "dir": "right", "cue": None})
+
+                for i, (px, py, label, disp_v, raw_v) in enumerate(pts):
+                    c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                    d = ImageDraw.Draw(c)
+                    r, g, b = resolve_bar_color(label, raw_v, is_last=(i == count - 1))[:3]
+                    rim_c = (min(255, r + 95), min(255, g + 95), min(255, b + 95), 245)
+                    r_dot = max(13, int(h * 0.017))
+                    d.ellipse([px - r_dot, py - r_dot, px + r_dot, py + r_dot], fill=(r, g, b, 90), outline=rim_c, width=3)
+                    d.ellipse([px - int(r_dot * 0.6), py - int(r_dot * 0.6), px + int(r_dot * 0.6), py + int(r_dot * 0.6)], fill=(18, 25, 38, 235), outline=rim_c, width=2)
+                    d.ellipse([px - int(r_dot * 0.28), py - int(r_dot * 0.28), px + int(r_dot * 0.28), py + int(r_dot * 0.28)], fill=rim_c)
+                    d.text((px - int(w * 0.025), py - int(h * 0.055)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
+                    d.text((px - int(w * 0.028), area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 250), font=font_sm)
+                    buf = BytesIO()
+                    c.save(buf, format="PNG")
+                    layers.append({"png": buf.getvalue(), "start": 0.65 + (i * (usable_span / count)), "dir": "up", "cue": "pop"})
+            else:
+                bar_w = min(int(w * 0.09), int(area_w / (count * 1.8)))
+                gap = (area_w - bar_w * count) // (count + 1)
+                for i, (label, val, disp_v, raw_v) in enumerate(pairs):
+                    c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                    d = ImageDraw.Draw(c)
+                    bx = area_left + gap + i * (bar_w + gap)
+                    ratio_h = (val / max_val) * 0.82 if (has_nums and val is not None) else 0.68
+                    bh = max(int(h * 0.03), int(ratio_h * area_h))
+                    by = area_bottom - bh
+                    color = resolve_bar_color(label, raw_v, is_last=(i == count - 1))
+                    draw_metal_box(c, (bx, by, bx + bar_w, area_bottom), int(h * 0.010), color[:3], a_top=185, a_bot=60, border_w=max(2, int(h * 0.003)))
                 d.text((bx, by - int(h * 0.052)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
                 d.text((bx, area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 255), font=font_sm)
 

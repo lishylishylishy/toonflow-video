@@ -659,33 +659,64 @@ def generate_flash_micro_motion_mp4(
     bg_bytes: bytes,
     x_rng: tuple[int, int],
     y_rng: tuple[int, int],
-    mode: str = "sway",
-    amp: float = 14.0,
-    dur: float = 3.0,
+    mode: str = "steam",
+    strength: int = 6,
+    camera_breathe: bool = True,
+    dur: float = 4.0,
     size: tuple[int, int] = (1280, 720),
     fps: int = 24,
 ) -> bytes:
-    """零依赖局部微动引擎：仅对红圈区域做羽化网格变形，未选中区域 100% 静止，输出无缝循环 MP4"""
+    """零依赖防扭曲微动引擎：原图无损 + 程序化茶烟/暖光/浮尘 + 可选极缓无缝呼吸运镜"""
     w = (size[0] // 2) * 2
     h = (size[1] // 2) * 2
     x1, x2 = max(0, int(w * x_rng[0] / 100)), min(w, int(w * x_rng[1] / 100))
     y1, y2 = max(0, int(h * y_rng[0] / 100)), min(h, int(h * y_rng[1] / 100))
     rw, rh = x2 - x1, y2 - y1
-    if rw < 12 or rh < 12:
+    if rw < 16 or rh < 16:
         raise ValueError("选区过小，请拉大左右或上下范围。")
 
     base_img = Image.open(BytesIO(bg_bytes)).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
     base_arr = np.array(base_img, dtype=np.uint8)
     roi_f = base_arr[y1:y2, x1:x2].astype(np.float32)
 
-    # 局部坐标与椭圆平滑羽化遮罩（边缘位移自然衰减为 0，绝无接缝）
-    yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
-    cx, cy = rw / 2.0, rh / 2.0
-    dist = np.sqrt(((xx - cx) / max(1.0, cx)) ** 2 + ((yy - cy) / max(1.0, cy)) ** 2)
-    mask = np.clip((1.0 - dist) / 0.45, 0.0, 1.0)
-    mask = mask * mask * (3.0 - 2.0 * mask)
+    s_norm = float(np.clip(strength, 1, 10)) / 10.0
+    total_frames = max(24, int(dur * fps))
 
-    total_frames = max(12, int(dur * fps))
+    # 预计算 ROI 归一化坐标与严格归零的平滑羽化遮罩（保证绝无矩形接缝）
+    yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
+    u = (xx - rw / 2.0) / max(1.0, rw / 2.0)
+    v_c = (yy - rh / 2.0) / max(1.0, rh / 2.0)
+    r2 = u * u + v_c * v_c
+    edge_taper = np.clip(1.0 - r2, 0.0, 1.0) ** 1.5
+    gauss_mask = np.exp(-2.6 * r2) * edge_taper
+
+    # 茶烟低分网格预计算（上采样天然柔和，兼顾速度与真实雾感）
+    gw, gh = 96, 96
+    vg, ug = np.mgrid[0:gh, 0:gw].astype(np.float32)
+    ug = (ug / (gw - 1.0)) * 2.0 - 1.0
+    vg = vg / (gh - 1.0)
+    steam_env = (
+        (np.clip(1.0 - ug * ug, 0.0, 1.0) ** 1.6)
+        * (np.clip(vg / 0.55, 0.0, 1.0) ** 1.4)
+        * (np.clip((1.0 - vg) / 0.22, 0.0, 1.0) ** 1.3)
+    )
+
+    # 浮尘粒子确定性初始化（生命周期自然明灭，无缝循环）
+    rng = np.random.default_rng(42)
+    n_motes = 30
+    mote_x0 = rng.uniform(0.15 * rw, 0.85 * rw, n_motes)
+    mote_y0 = rng.uniform(0.25 * rh, 0.88 * rh, n_motes)
+    mote_p0 = rng.uniform(0.0, 1.0, n_motes)
+    mote_rise = rng.uniform(0.16 * rh, 0.34 * rh, n_motes)
+    mote_sway = rng.uniform(4.0, 14.0, n_motes)
+    mote_alpha = rng.uniform(0.45, 1.0, n_motes)
+    mote_r = rng.choice([2, 3, 4, 6], size=n_motes, p=[0.35, 0.35, 0.20, 0.10])
+    stamps = {}
+    for r in [2, 3, 4, 6]:
+        k = r * 2
+        ky, kx = np.mgrid[-k : k + 1, -k : k + 1].astype(np.float32)
+        stamps[r] = np.exp(-(kx * kx + ky * ky) / (2.0 * (r * 0.55) ** 2))
+
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp_out:
         out_path = tmp_out.name
 
@@ -694,48 +725,107 @@ def generate_flash_micro_motion_mp4(
         "-f", "rawvideo", "-vcodec", "rawvideo",
         "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps),
         "-i", "pipe:0",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-threads", "2",
         out_path,
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         frame_buf = base_arr.copy()
-        freq_y = 2.0 * np.pi / max(40.0, rh * 0.65)
+        ax, ay = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+        steam_tint = np.array([248.0, 244.0, 236.0], dtype=np.float32) / 255.0
+        glow_tint = np.array([255.0, 200.0, 118.0], dtype=np.float32) / 255.0
+        dust_tint = np.array([255.0, 236.0, 188.0], dtype=np.float32) / 255.0
+        freq_y = 2.0 * np.pi / max(60.0, rh * 0.8)
+
         for f_idx in range(total_frames):
             t_norm = f_idx / total_frames
             phase = 2.0 * np.pi * t_norm
 
-            if mode == "wave":
-                # 飘带/衣袖随风波浪
-                sx = xx - amp * mask * np.sin(phase - yy * freq_y)
-                sy = yy - (amp * 0.28) * mask * np.cos(phase - xx * freq_y)
-                warped = _bilinear_sample(roi_f, sx, sy)
-            elif mode == "rise":
-                # 茶烟/热气持续向上袅袅升起（双相位无缝流动）
-                t1 = t_norm
-                t2 = (t_norm + 0.5) % 1.0
-                w1 = 0.5 * (1.0 - np.cos(2.0 * np.pi * t1))
-                w2 = 1.0 - w1
-                sx1 = xx + np.sin(2.0 * np.pi * t1 + yy * 0.05) * (amp * 0.35) * mask
-                sy1 = yy + (t1 - 0.5) * (amp * 2.4) * mask
-                sx2 = xx + np.sin(2.0 * np.pi * t2 + yy * 0.05) * (amp * 0.35) * mask
-                sy2 = yy + (t2 - 0.5) * (amp * 2.4) * mask
-                warped = w1 * _bilinear_sample(roi_f, sx1, sy1) + w2 * _bilinear_sample(roi_f, sx2, sy2)
-            elif mode == "breath":
-                # 柔和呼吸/灯笼微胀
-                scale = 1.0 + (amp * 0.0045) * np.sin(phase) * mask
-                sx = cx + (xx - cx) / scale
-                sy = cy + (yy - cy) / scale
-                warped = _bilinear_sample(roi_f, sx, sy)
+            if mode == "steam":
+                # 无损原图 + 多层卷曲水汽袅袅上升（严格周期无缝循环）
+                curl = (
+                    0.20 * np.sin(2.0 * np.pi * (vg * 1.4 + t_norm) + 0.8)
+                    + 0.10 * np.sin(2.0 * np.pi * (vg * 2.6 + 2.0 * t_norm) + ug * 2.2)
+                )
+                u_w = ug + curl * (1.15 - 0.65 * vg)
+                w1 = np.exp(-((u_w - 0.16 * np.sin(2.0 * np.pi * (vg * 1.3 + t_norm))) / 0.36) ** 2)
+                m1 = 0.52 + 0.48 * np.sin(2.0 * np.pi * (vg * 1.5 + t_norm) + u_w * 1.6)
+                w2 = np.exp(-((u_w + 0.22 * np.cos(2.0 * np.pi * (vg * 1.8 + 2.0 * t_norm) + 0.7)) / 0.24) ** 2)
+                m2 = 0.50 + 0.50 * np.cos(2.0 * np.pi * (vg * 2.2 + 2.0 * t_norm) - u_w * 2.3)
+                w3 = np.exp(-((u_w - 0.28 * np.sin(2.0 * np.pi * (vg * 2.4 + t_norm) + 2.0)) / 0.18) ** 2)
+                m3 = 0.50 + 0.50 * np.sin(2.0 * np.pi * (vg * 3.0 + 3.0 * t_norm) + u_w * 2.9)
+                vapor = 0.48 * w1 * m1 + 0.34 * w2 * m2 + 0.24 * w3 * m3
+                vapor = np.clip((vapor - 0.18) / 0.82, 0.0, 1.0) ** 1.35
+                v_u8 = (np.clip(vapor * steam_env, 0.0, 1.0) * 255.0).astype(np.uint8)
+                v_hi = (
+                    np.asarray(
+                        Image.fromarray(v_u8, mode="L").resize((rw, rh), Image.Resampling.BICUBIC),
+                        dtype=np.float32,
+                    )
+                    / 255.0
+                )
+                alpha = np.clip(v_hi * (0.14 + 0.42 * s_norm), 0.0, 0.68)[..., None]
+                warped = roi_f + (255.0 - roi_f) * steam_tint * alpha
+
+            elif mode == "glow":
+                # 无损原图 + 烛火/灯笼暖光有机摇曳（滤色混合不死白）
+                flicker = (
+                    0.55
+                    + 0.25 * np.sin(phase)
+                    + 0.13 * np.sin(2.0 * phase + 1.1)
+                    + 0.07 * np.cos(3.0 * phase + 0.4)
+                )
+                g_alpha = np.clip(gauss_mask * flicker * (0.18 + 0.50 * s_norm), 0.0, 0.82)[..., None]
+                warped = roi_f + (255.0 - roi_f) * glow_tint * g_alpha
+
+            elif mode == "dust":
+                # 无损原图 + 电影感暖光浮尘缓飘
+                dust_layer = np.zeros((rh, rw), dtype=np.float32)
+                for i in range(n_motes):
+                    life = (t_norm + mote_p0[i]) % 1.0
+                    fade = float(np.sin(np.pi * life) ** 1.3)
+                    if fade < 0.02:
+                        continue
+                    px = mote_x0[i] + mote_sway[i] * np.sin(phase + mote_p0[i] * 6.28)
+                    py = mote_y0[i] - mote_rise[i] * life
+                    cx_i, cy_i = int(round(px)), int(round(py))
+                    st_k = stamps[int(mote_r[i])]
+                    k = st_k.shape[0] // 2
+                    dy0, dy1 = max(0, cy_i - k), min(rh, cy_i + k + 1)
+                    dx0, dx1 = max(0, cx_i - k), min(rw, cx_i + k + 1)
+                    if dy1 > dy0 and dx1 > dx0:
+                        sy0 = dy0 - (cy_i - k)
+                        sx0 = dx0 - (cx_i - k)
+                        dust_layer[dy0:dy1, dx0:dx1] += (
+                            st_k[sy0 : sy0 + (dy1 - dy0), sx0 : sx0 + (dx1 - dx0)]
+                            * (fade * mote_alpha[i])
+                        )
+                d_alpha = np.clip(dust_layer * edge_taper * (0.25 + 0.65 * s_norm), 0.0, 0.88)[..., None]
+                warped = roi_f + (255.0 - roi_f) * dust_tint * d_alpha
+
             else:
-                # 手部/茶筅往复弧线摇摆（sway）
-                sx = xx - amp * mask * np.sin(phase)
-                sy = yy - (amp * 0.25) * mask * (np.sin(phase) ** 2)
+                # 极柔微风限幅版（最大位移锁定 1.5~4.5px，仅推荐用于飘带/树叶/水面）
+                px_amp = 1.2 + 3.3 * s_norm
+                sx = xx - px_amp * gauss_mask * np.sin(phase - yy * freq_y)
+                sy = yy - (px_amp * 0.25) * gauss_mask * np.cos(phase - xx * freq_y)
                 warped = _bilinear_sample(roi_f, sx, sy)
 
             frame_buf[y1:y2, x1:x2] = np.clip(warped, 0, 255).astype(np.uint8)
-            proc.stdin.write(frame_buf.tobytes())
+
+            if camera_breathe:
+                # 向红圈中心极缓推进 2.2% 再退回，首尾速度均为 0，无限循环零跳变
+                scale = 1.0 + 0.011 * (1.0 - np.cos(phase))
+                inv_s = 1.0 / scale
+                frame_pil = Image.fromarray(frame_buf, mode="RGB").transform(
+                    (w, h),
+                    Image.Transform.AFFINE,
+                    (inv_s, 0.0, ax * (1.0 - inv_s), 0.0, inv_s, ay * (1.0 - inv_s)),
+                    resample=Image.Resampling.BICUBIC,
+                )
+                proc.stdin.write(frame_pil.tobytes())
+            else:
+                proc.stdin.write(frame_buf.tobytes())
 
         proc.stdin.close()
         stderr_out = proc.stderr.read().decode("utf-8", errors="ignore")
@@ -937,43 +1027,50 @@ try:
 
                         raw_bg_bytes = st.session_state["bg_raw_cache"].get(idx)
                         if raw_bg_bytes:
-                            with st.expander("✨ 局部微动工坊（手晃/飘带/茶烟 · 自动回传）", expanded=False):
+                            with st.expander("✨ 电影感局部微动工坊（零扭曲 · 自动回传）", expanded=False):
                                 m_c1, m_c2 = st.columns(2)
                                 with m_c1:
-                                    x_rng = st.slider("左右范围 (%)", 0, 100, (35, 65), key=f"mx_{idx}")
+                                    x_rng = st.slider("左右范围 (%)", 0, 100, (36, 62), key=f"mx_{idx}")
                                 with m_c2:
-                                    y_rng = st.slider("上下范围 (%)", 0, 100, (40, 75), key=f"my_{idx}")
+                                    y_rng = st.slider("上下范围 (%)", 0, 100, (35, 68), key=f"my_{idx}")
 
                                 zone_jpg = draw_motion_zone_preview(raw_bg_bytes, x_rng, y_rng, is_landscape=is_landscape)
-                                st.image(zone_jpg, caption="红圈内将产生微动，圈外 100% 静止", use_container_width=True)
+                                st.image(zone_jpg, caption="红圈为特效生效区（原图主体保持 100% 锐利不扭曲）", use_container_width=True)
 
                                 mode_map = {
-                                    "sway": "👋 手部/物品往复摇摆",
-                                    "wave": "🍃 飘带/衣袖随风波浪",
-                                    "rise": "💨 茶烟/热气袅袅升起",
-                                    "breath": "🫧 柔和呼吸/光影律动",
+                                    "steam": "🍵 真实茶烟/热气袅袅（无损原图）",
+                                    "glow": "🏮 烛火/灯笼暖光呼吸（无损原图）",
+                                    "dust": "✨ 电影感金色浮尘缓飘（无损原图）",
+                                    "gentle_wave": "🍃 极柔微风轻拂（限幅防扭曲）",
                                 }
-                                m_c3, m_c4 = st.columns([1.3, 1])
+                                m_c3, m_c4 = st.columns([1.45, 1])
                                 with m_c3:
                                     m_mode = st.selectbox(
-                                        "动作类型",
+                                        "特效类型",
                                         list(mode_map.keys()),
                                         format_func=lambda k: mode_map[k],
                                         key=f"mmode_{idx}",
                                     )
                                 with m_c4:
-                                    m_amp = st.slider("幅度", 4, 30, 14, key=f"mamp_{idx}")
+                                    m_str = st.slider("特效强度", 1, 10, 6, key=f"mstr_{idx}")
+
+                                use_breathe = st.checkbox(
+                                    "🎥 叠加极缓微推拉运镜（全画幅电影感，无缝循环）",
+                                    value=True,
+                                    key=f"mbreathe_{idx}",
+                                )
 
                                 if st.button("⚡ 生成微动并自动回传背景", key=f"gen_anim_{idx}", type="primary", use_container_width=True):
-                                    with st.spinner("正在生成 3 秒无缝微动循环..."):
+                                    with st.spinner("正在渲染 4 秒无缝微动循环..."):
                                         try:
                                             mp4_bytes = generate_flash_micro_motion_mp4(
                                                 raw_bg_bytes,
                                                 x_rng,
                                                 y_rng,
                                                 mode=m_mode,
-                                                amp=float(m_amp),
-                                                dur=3.0,
+                                                strength=int(m_str),
+                                                camera_breathe=use_breathe,
+                                                dur=4.0,
                                                 size=target_size,
                                             )
                                             st.session_state["px_video_cache"][idx] = mp4_bytes

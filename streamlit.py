@@ -1,3 +1,5 @@
+import numpy as np
+import pandas as pd
 import streamlit as st
 
 st.set_page_config(
@@ -616,8 +618,135 @@ def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: st
         raw_bg = call_modelscope_image(clean_p, ms_model, ms_key, ms_size)
         st.session_state["bg_raw_cache"][idx] = raw_bg
         st.session_state["px_video_cache"].pop(idx, None)
+        
+# 图片动画===================================================================
+def _bilinear_sample(img_f: np.ndarray, sx: np.ndarray, sy: np.ndarray) -> np.ndarray:
+    """纯 NumPy 双线性插值采样（抗锯齿、零额外依赖）"""
+    h, w = img_f.shape[:2]
+    sx = np.clip(sx, 0.0, w - 1.0)
+    sy = np.clip(sy, 0.0, h - 1.0)
+    x0 = np.floor(sx).astype(np.int32)
+    y0 = np.floor(sy).astype(np.int32)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    wx = (sx - x0)[..., None]
+    wy = (sy - y0)[..., None]
+    return (
+        img_f[y0, x0] * (1.0 - wx) * (1.0 - wy)
+        + img_f[y0, x1] * wx * (1.0 - wy)
+        + img_f[y1, x0] * (1.0 - wx) * wy
+        + img_f[y1, x1] * wx * wy
+    )
 
 
+def draw_motion_zone_preview(bg_bytes: bytes, x_rng: tuple[int, int], y_rng: tuple[int, int], is_landscape: bool = True) -> bytes:
+    """在背景缩略图上实时绘制半透明红色选区，方便精准定位手部/飘带/茶烟"""
+    pw, ph = (640, 360) if is_landscape else (360, 640)
+    im = Image.open(BytesIO(bg_bytes)).convert("RGBA").resize((pw, ph), Image.Resampling.LANCZOS)
+    overlay = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    x1, x2 = int(pw * x_rng[0] / 100), int(pw * x_rng[1] / 100)
+    y1, y2 = int(ph * y_rng[0] / 100), int(ph * y_rng[1] / 100)
+    if x2 > x1 + 4 and y2 > y1 + 4:
+        d.ellipse([x1, y1, x2, y2], fill=(255, 65, 65, 95), outline=(255, 90, 90, 235), width=3)
+    im.alpha_composite(overlay)
+    buf = BytesIO()
+    im.convert("RGB").save(buf, format="JPEG", quality=85)
+    return buf.getvalue()
+
+
+def generate_flash_micro_motion_mp4(
+    bg_bytes: bytes,
+    x_rng: tuple[int, int],
+    y_rng: tuple[int, int],
+    mode: str = "sway",
+    amp: float = 14.0,
+    dur: float = 3.0,
+    size: tuple[int, int] = (1280, 720),
+    fps: int = 24,
+) -> bytes:
+    """零依赖局部微动引擎：仅对红圈区域做羽化网格变形，未选中区域 100% 静止，输出无缝循环 MP4"""
+    w = (size[0] // 2) * 2
+    h = (size[1] // 2) * 2
+    x1, x2 = max(0, int(w * x_rng[0] / 100)), min(w, int(w * x_rng[1] / 100))
+    y1, y2 = max(0, int(h * y_rng[0] / 100)), min(h, int(h * y_rng[1] / 100))
+    rw, rh = x2 - x1, y2 - y1
+    if rw < 12 or rh < 12:
+        raise ValueError("选区过小，请拉大左右或上下范围。")
+
+    base_img = Image.open(BytesIO(bg_bytes)).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
+    base_arr = np.array(base_img, dtype=np.uint8)
+    roi_f = base_arr[y1:y2, x1:x2].astype(np.float32)
+
+    # 局部坐标与椭圆平滑羽化遮罩（边缘位移自然衰减为 0，绝无接缝）
+    yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
+    cx, cy = rw / 2.0, rh / 2.0
+    dist = np.sqrt(((xx - cx) / max(1.0, cx)) ** 2 + ((yy - cy) / max(1.0, cy)) ** 2)
+    mask = np.clip((1.0 - dist) / 0.45, 0.0, 1.0)
+    mask = mask * mask * (3.0 - 2.0 * mask)
+
+    total_frames = max(12, int(dur * fps))
+    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp_out:
+        out_path = tmp_out.name
+
+    cmd = [
+        "ffmpeg", "-y",
+        "-f", "rawvideo", "-vcodec", "rawvideo",
+        "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(fps),
+        "-i", "pipe:0",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-threads", "2",
+        out_path,
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        frame_buf = base_arr.copy()
+        freq_y = 2.0 * np.pi / max(40.0, rh * 0.65)
+        for f_idx in range(total_frames):
+            t_norm = f_idx / total_frames
+            phase = 2.0 * np.pi * t_norm
+
+            if mode == "wave":
+                # 飘带/衣袖随风波浪
+                sx = xx - amp * mask * np.sin(phase - yy * freq_y)
+                sy = yy - (amp * 0.28) * mask * np.cos(phase - xx * freq_y)
+                warped = _bilinear_sample(roi_f, sx, sy)
+            elif mode == "rise":
+                # 茶烟/热气持续向上袅袅升起（双相位无缝流动）
+                t1 = t_norm
+                t2 = (t_norm + 0.5) % 1.0
+                w1 = 0.5 * (1.0 - np.cos(2.0 * np.pi * t1))
+                w2 = 1.0 - w1
+                sx1 = xx + np.sin(2.0 * np.pi * t1 + yy * 0.05) * (amp * 0.35) * mask
+                sy1 = yy + (t1 - 0.5) * (amp * 2.4) * mask
+                sx2 = xx + np.sin(2.0 * np.pi * t2 + yy * 0.05) * (amp * 0.35) * mask
+                sy2 = yy + (t2 - 0.5) * (amp * 2.4) * mask
+                warped = w1 * _bilinear_sample(roi_f, sx1, sy1) + w2 * _bilinear_sample(roi_f, sx2, sy2)
+            elif mode == "breath":
+                # 柔和呼吸/灯笼微胀
+                scale = 1.0 + (amp * 0.0045) * np.sin(phase) * mask
+                sx = cx + (xx - cx) / scale
+                sy = cy + (yy - cy) / scale
+                warped = _bilinear_sample(roi_f, sx, sy)
+            else:
+                # 手部/茶筅往复弧线摇摆（sway）
+                sx = xx - amp * mask * np.sin(phase)
+                sy = yy - (amp * 0.25) * mask * (np.sin(phase) ** 2)
+                warped = _bilinear_sample(roi_f, sx, sy)
+
+            frame_buf[y1:y2, x1:x2] = np.clip(warped, 0, 255).astype(np.uint8)
+            proc.stdin.write(frame_buf.tobytes())
+
+        proc.stdin.close()
+        stderr_out = proc.stderr.read().decode("utf-8", errors="ignore")
+        proc.wait()
+        if proc.returncode != 0:
+            raise RuntimeError(f"微动压制失败：{stderr_out[-600:]}")
+        with open(out_path, "rb") as f:
+            return f.read()
+    finally:
+        if os.path.exists(out_path):
+            os.remove(out_path)
 # ==============================================================================
 # 🎨 【Streamlit 样式与侧边栏】
 # ==============================================================================
@@ -800,8 +929,59 @@ try:
                     if has_img:
                         st.image(st.session_state["visual_cache"][idx], use_container_width=True)
                         if has_vid:
-                            with st.expander("▶️ 播放原始 Pexels 背景视频片段", expanded=False):
+                            with st.expander("▶️ 播放当前动态背景视频片段", expanded=False):
                                 st.video(st.session_state["px_video_cache"][idx])
+                                if st.button("↩️ 还原为静态背景图", key=f"undo_vid_{idx}", use_container_width=True):
+                                    st.session_state["px_video_cache"].pop(idx, None)
+                                    st.rerun()
+
+                        raw_bg_bytes = st.session_state["bg_raw_cache"].get(idx)
+                        if raw_bg_bytes:
+                            with st.expander("✨ 局部微动工坊（手晃/飘带/茶烟 · 自动回传）", expanded=False):
+                                m_c1, m_c2 = st.columns(2)
+                                with m_c1:
+                                    x_rng = st.slider("左右范围 (%)", 0, 100, (35, 65), key=f"mx_{idx}")
+                                with m_c2:
+                                    y_rng = st.slider("上下范围 (%)", 0, 100, (40, 75), key=f"my_{idx}")
+
+                                zone_jpg = draw_motion_zone_preview(raw_bg_bytes, x_rng, y_rng, is_landscape=is_landscape)
+                                st.image(zone_jpg, caption="红圈内将产生微动，圈外 100% 静止", use_container_width=True)
+
+                                mode_map = {
+                                    "sway": "👋 手部/物品往复摇摆",
+                                    "wave": "🍃 飘带/衣袖随风波浪",
+                                    "rise": "💨 茶烟/热气袅袅升起",
+                                    "breath": "🫧 柔和呼吸/光影律动",
+                                }
+                                m_c3, m_c4 = st.columns([1.3, 1])
+                                with m_c3:
+                                    m_mode = st.selectbox(
+                                        "动作类型",
+                                        list(mode_map.keys()),
+                                        format_func=lambda k: mode_map[k],
+                                        key=f"mmode_{idx}",
+                                    )
+                                with m_c4:
+                                    m_amp = st.slider("幅度", 4, 30, 14, key=f"mamp_{idx}")
+
+                                if st.button("⚡ 生成微动并自动回传背景", key=f"gen_anim_{idx}", type="primary", use_container_width=True):
+                                    with st.spinner("正在生成 3 秒无缝微动循环..."):
+                                        try:
+                                            mp4_bytes = generate_flash_micro_motion_mp4(
+                                                raw_bg_bytes,
+                                                x_rng,
+                                                y_rng,
+                                                mode=m_mode,
+                                                amp=float(m_amp),
+                                                dur=3.0,
+                                                size=target_size,
+                                            )
+                                            st.session_state["px_video_cache"][idx] = mp4_bytes
+                                            st.success("✅ 已自动回传！展开上方「播放当前动态背景」即可预览。")
+                                            time.sleep(0.5)
+                                            st.rerun()
+                                        except Exception as e:
+                                            st.error(f"微动生成失败：{e}")
                     else:
                         st.info("尚未生成此镜素材，点击右侧按钮生成预览。")
 

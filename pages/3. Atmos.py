@@ -301,18 +301,81 @@ with c_mode:
         ],
     )
     use_builtin_fast = sfx_engine.startswith("⚡")
+def _norm_seq(val, fallback: int) -> str:
+    raw = str(val).strip()
+    if not raw:
+        return str(fallback)
+    try:
+        if float(raw).is_integer():
+            return str(int(float(raw)))
+    except ValueError:
+        pass
+    return raw
+
+
 with c_btn:
     st.write("")
     st.write("")
-    if st.button("📥 读取最新表格", use_container_width=True):
-        with st.spinner(f"正在读取 {target_tab}..."):
+    if st.button("📥 读取最新表格", help="从 Google 表格同步最新增删改，并按【序号】自动重排已生成的音效与图文缓存，不会清空旧素材", use_container_width=True):
+        with st.spinner(f"正在同步 {target_tab} 并重排素材标签..."):
             try:
+                old_df = st.session_state.get("sfx_df")
+                old_records = old_df.to_dict("records") if (old_df is not None and not old_df.empty) else (st.session_state.get("script_data") or [])
                 df_new, prompt_new = fetch_script_and_prompt(target_tab)
+                new_records = df_new.to_dict("records") if not df_new.empty else []
+
+                if old_records:
+                    # 1. 按【序号】暂存本页已生成的音效
+                    old_sfx_by_seq = {}
+                    for old_i, old_r in enumerate(old_records):
+                        seq_norm = _norm_seq(old_r.get("序号", ""), old_i + 1)
+                        raw_seq = str(old_r.get("序号", old_i + 1)).strip() or str(old_i + 1)
+                        old_key = f"{old_i}_{raw_seq}"
+                        if old_key in st.session_state["sfx_cache"]:
+                            old_sfx_by_seq[seq_norm] = st.session_state["sfx_cache"][old_key]
+                        elif old_i in st.session_state["sfx_final_cache"]:
+                            old_sfx_by_seq[seq_norm] = st.session_state["sfx_final_cache"][old_i]
+
+                    rebuilt_sfx = {}
+                    rebuilt_sfx_final = {}
+                    for new_i, new_r in enumerate(new_records):
+                        seq_norm = _norm_seq(new_r.get("序号", ""), new_i + 1)
+                        raw_seq = str(new_r.get("序号", new_i + 1)).strip() or str(new_i + 1)
+                        if seq_norm in old_sfx_by_seq:
+                            rebuilt_sfx[f"{new_i}_{raw_seq}"] = old_sfx_by_seq[seq_norm]
+                            rebuilt_sfx_final[int(new_i)] = old_sfx_by_seq[seq_norm]
+
+                    st.session_state["sfx_cache"].clear()
+                    st.session_state["sfx_cache"].update(rebuilt_sfx)
+                    st.session_state["sfx_final_cache"].clear()
+                    st.session_state["sfx_final_cache"].update(rebuilt_sfx_final)
+
+                    # 2. 同步按【序号】重排前两页的图文与配音缓存
+                    cross_keys = ["bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "voice_cache"]
+                    cross_by_seq = {}
+                    for old_i, old_r in enumerate(old_records):
+                        seq_norm = _norm_seq(old_r.get("序号", ""), old_i + 1)
+                        bucket = {ck: _store[ck][old_i] for ck in cross_keys if ck in _store and old_i in _store[ck]}
+                        if bucket:
+                            cross_by_seq[seq_norm] = bucket
+
+                    for ck in cross_keys:
+                        if ck in _store and isinstance(_store[ck], dict):
+                            rebuilt_c = {k: v for k, v in _store[ck].items() if not isinstance(k, int)}
+                            for new_i, new_r in enumerate(new_records):
+                                seq_norm = _norm_seq(new_r.get("序号", ""), new_i + 1)
+                                if seq_norm in cross_by_seq and ck in cross_by_seq[seq_norm]:
+                                    rebuilt_c[int(new_i)] = cross_by_seq[seq_norm][ck]
+                            _store[ck].clear()
+                            _store[ck].update(rebuilt_c)
+                            st.session_state[ck] = _store[ck]
+
                 st.session_state["sfx_df"] = df_new
                 st.session_state["sfx_sheet_prompt"] = prompt_new
-                st.session_state["sfx_cache"].clear()
-                st.session_state["sfx_final_cache"].clear()
-                st.success("已同步最新表格与 Prompt！")
+                st.session_state["script_data"] = new_records
+                if "shared_script_df" in st.session_state:
+                    st.session_state["shared_script_df"] = df_new.copy()
+                st.rerun()
             except Exception as e:
                 st.error(f"读取失败：{e}")
 

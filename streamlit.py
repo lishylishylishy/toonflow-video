@@ -1,7 +1,13 @@
 import numpy as np
 import pandas as pd
+from PIL import Image, ImageDraw, ImageFilter
+try:
+    from streamlit_drawable_canvas import st_canvas
+    HAS_CANVAS = True
+except Exception:
+    HAS_CANVAS = False
+    
 import streamlit as st
-
 st.set_page_config(
     page_title="Auto Video Studio",
     page_icon="🎬",
@@ -657,58 +663,85 @@ def draw_motion_zone_preview(bg_bytes: bytes, x_rng: tuple[int, int], y_rng: tup
 
 def generate_flash_micro_motion_mp4(
     bg_bytes: bytes,
-    x_rng: tuple[int, int],
-    y_rng: tuple[int, int],
+    x_rng: tuple[int, int] = (36, 62),
+    y_rng: tuple[int, int] = (35, 68),
     mode: str = "steam",
     strength: int = 6,
     camera_breathe: bool = True,
     dur: float = 4.0,
     size: tuple[int, int] = (1280, 720),
     fps: int = 24,
+    mask_rgba: np.ndarray | None = None,
 ) -> bytes:
-    """零依赖防扭曲微动引擎：原图无损 + 程序化茶烟/暖光/浮尘 + 可选极缓无缝呼吸运镜"""
+    """零依赖防扭曲微动引擎：支持自由涂抹多选区/线条/圆圈，自动高斯羽化无硬边"""
     w = (size[0] // 2) * 2
     h = (size[1] // 2) * 2
-    x1, x2 = max(0, int(w * x_rng[0] / 100)), min(w, int(w * x_rng[1] / 100))
-    y1, y2 = max(0, int(h * y_rng[0] / 100)), min(h, int(h * y_rng[1] / 100))
-    rw, rh = x2 - x1, y2 - y1
-    if rw < 16 or rh < 16:
-        raise ValueError("选区过小，请拉大左右或上下范围。")
-
     base_img = Image.open(BytesIO(bg_bytes)).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
     base_arr = np.array(base_img, dtype=np.uint8)
-    roi_f = base_arr[y1:y2, x1:x2].astype(np.float32)
 
+    if mask_rgba is not None and int(mask_rgba[:, :, 3].max()) > 10:
+        # 将任意涂抹转为平滑羽化遮罩，并自动裁剪到最小外接框以保持高速渲染
+        blur_r = max(10, int(min(w, h) * 0.022))
+        mask_bin = (mask_rgba[:, :, 3] > 10).astype(np.uint8) * 255
+        mask_img = (
+            Image.fromarray(mask_bin, mode="L")
+            .resize((w, h), Image.Resampling.BILINEAR)
+            .filter(ImageFilter.GaussianBlur(radius=blur_r))
+        )
+        bbox = mask_img.getbbox()
+        if not bbox:
+            raise ValueError("未检测到涂抹区域，请先在画面上涂抹。")
+        x1, y1, x2, y2 = bbox
+        if x2 - x1 < 16:
+            cx = (x1 + x2) // 2
+            x1, x2 = max(0, cx - 8), min(w, cx + 8)
+        if y2 - y1 < 16:
+            cy = (y1 + y2) // 2
+            y1, y2 = max(0, cy - 8), min(h, cy + 8)
+        rw, rh = x2 - x1, y2 - y1
+        custom_mask = np.asarray(mask_img.crop((x1, y1, x2, y2)), dtype=np.float32) / 255.0
+        m_max = float(custom_mask.max())
+        if m_max > 0.05:
+            custom_mask = np.clip(custom_mask / m_max, 0.0, 1.0)
+    else:
+        # 兼容兜底：未传涂抹数据时沿用传统滑块椭圆选区
+        x1, x2 = max(0, int(w * x_rng[0] / 100)), min(w, int(w * x_rng[1] / 100))
+        y1, y2 = max(0, int(h * y_rng[0] / 100)), min(h, int(h * y_rng[1] / 100))
+        rw, rh = x2 - x1, y2 - y1
+        if rw < 16 or rh < 16:
+            raise ValueError("选区过小，请拉大左右或上下范围。")
+        yy_tmp, xx_tmp = np.mgrid[0:rh, 0:rw].astype(np.float32)
+        u_tmp = (xx_tmp - rw / 2.0) / max(1.0, rw / 2.0)
+        v_tmp = (yy_tmp - rh / 2.0) / max(1.0, rh / 2.0)
+        r2 = u_tmp * u_tmp + v_tmp * v_tmp
+        custom_mask = np.exp(-2.6 * r2) * (np.clip(1.0 - r2, 0.0, 1.0) ** 1.5)
+
+    roi_f = base_arr[y1:y2, x1:x2].astype(np.float32)
+    yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
     s_norm = float(np.clip(strength, 1, 10)) / 10.0
     total_frames = max(24, int(dur * fps))
 
-    # 预计算 ROI 归一化坐标与严格归零的平滑羽化遮罩（保证绝无矩形接缝）
-    yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
-    u = (xx - rw / 2.0) / max(1.0, rw / 2.0)
-    v_c = (yy - rh / 2.0) / max(1.0, rh / 2.0)
-    r2 = u * u + v_c * v_c
-    edge_taper = np.clip(1.0 - r2, 0.0, 1.0) ** 1.5
-    gauss_mask = np.exp(-2.6 * r2) * edge_taper
-
-    # 茶烟低分网格预计算（上采样天然柔和，兼顾速度与真实雾感）
+    # 全域均匀上升茶烟低分网格（支持分散多处同时出烟，不受中心偏置限制）
     gw, gh = 96, 96
     vg, ug = np.mgrid[0:gh, 0:gw].astype(np.float32)
-    ug = (ug / (gw - 1.0)) * 2.0 - 1.0
+    ug = ug / (gw - 1.0)
     vg = vg / (gh - 1.0)
-    steam_env = (
-        (np.clip(1.0 - ug * ug, 0.0, 1.0) ** 1.6)
-        * (np.clip(vg / 0.55, 0.0, 1.0) ** 1.4)
-        * (np.clip((1.0 - vg) / 0.22, 0.0, 1.0) ** 1.3)
-    )
+    ax_f = float(np.clip(rw / max(1.0, rh), 0.6, 2.2))
 
-    # 浮尘粒子确定性初始化（生命周期自然明灭，无缝循环）
+    # 浮尘粒子仅在涂抹有效区内生成（多处分散点涂时粒子精准聚集在涂抹处）
     rng = np.random.default_rng(42)
-    n_motes = 30
-    mote_x0 = rng.uniform(0.15 * rw, 0.85 * rw, n_motes)
-    mote_y0 = rng.uniform(0.25 * rh, 0.88 * rh, n_motes)
+    n_motes = 34
+    ys_m, xs_m = np.nonzero(custom_mask > 0.25)
+    if len(xs_m) > 0:
+        pick = rng.integers(0, len(xs_m), size=n_motes)
+        mote_x0 = xs_m[pick].astype(np.float32)
+        mote_y0 = ys_m[pick].astype(np.float32)
+    else:
+        mote_x0 = rng.uniform(0.15 * rw, 0.85 * rw, n_motes)
+        mote_y0 = rng.uniform(0.25 * rh, 0.88 * rh, n_motes)
     mote_p0 = rng.uniform(0.0, 1.0, n_motes)
-    mote_rise = rng.uniform(0.16 * rh, 0.34 * rh, n_motes)
-    mote_sway = rng.uniform(4.0, 14.0, n_motes)
+    mote_rise = rng.uniform(min(0.14 * rh, 0.08 * h), min(0.28 * rh, 0.16 * h), n_motes)
+    mote_sway = rng.uniform(4.0, 12.0, n_motes)
     mote_alpha = rng.uniform(0.45, 1.0, n_motes)
     mote_r = rng.choice([2, 3, 4, 6], size=n_motes, p=[0.35, 0.35, 0.20, 0.10])
     stamps = {}
@@ -736,28 +769,24 @@ def generate_flash_micro_motion_mp4(
         steam_tint = np.array([248.0, 244.0, 236.0], dtype=np.float32) / 255.0
         glow_tint = np.array([255.0, 200.0, 118.0], dtype=np.float32) / 255.0
         dust_tint = np.array([255.0, 236.0, 188.0], dtype=np.float32) / 255.0
-        freq_y = 2.0 * np.pi / max(60.0, rh * 0.8)
+        freq_y = 2.0 * np.pi / max(60.0, rh * 0.65)
 
         for f_idx in range(total_frames):
             t_norm = f_idx / total_frames
             phase = 2.0 * np.pi * t_norm
 
             if mode == "steam":
-                # 无损原图 + 多层卷曲水汽袅袅上升（严格周期无缝循环）
                 curl = (
-                    0.20 * np.sin(2.0 * np.pi * (vg * 1.4 + t_norm) + 0.8)
-                    + 0.10 * np.sin(2.0 * np.pi * (vg * 2.6 + 2.0 * t_norm) + ug * 2.2)
+                    0.10 * np.sin(2.0 * np.pi * (vg * 1.6 + t_norm) + 2.0 * np.pi * ug * (1.5 * ax_f))
+                    + 0.05 * np.cos(2.0 * np.pi * (vg * 2.8 + 2.0 * t_norm) - 2.0 * np.pi * ug * (2.2 * ax_f))
                 )
-                u_w = ug + curl * (1.15 - 0.65 * vg)
-                w1 = np.exp(-((u_w - 0.16 * np.sin(2.0 * np.pi * (vg * 1.3 + t_norm))) / 0.36) ** 2)
-                m1 = 0.52 + 0.48 * np.sin(2.0 * np.pi * (vg * 1.5 + t_norm) + u_w * 1.6)
-                w2 = np.exp(-((u_w + 0.22 * np.cos(2.0 * np.pi * (vg * 1.8 + 2.0 * t_norm) + 0.7)) / 0.24) ** 2)
-                m2 = 0.50 + 0.50 * np.cos(2.0 * np.pi * (vg * 2.2 + 2.0 * t_norm) - u_w * 2.3)
-                w3 = np.exp(-((u_w - 0.28 * np.sin(2.0 * np.pi * (vg * 2.4 + t_norm) + 2.0)) / 0.18) ** 2)
-                m3 = 0.50 + 0.50 * np.sin(2.0 * np.pi * (vg * 3.0 + 3.0 * t_norm) + u_w * 2.9)
-                vapor = 0.48 * w1 * m1 + 0.34 * w2 * m2 + 0.24 * w3 * m3
-                vapor = np.clip((vapor - 0.18) / 0.82, 0.0, 1.0) ** 1.35
-                v_u8 = (np.clip(vapor * steam_env, 0.0, 1.0) * 255.0).astype(np.uint8)
+                u_w = ug + curl
+                w1 = 0.5 + 0.5 * np.sin(2.0 * np.pi * (vg * 1.8 + t_norm) + 2.0 * np.pi * u_w * (2.0 * ax_f))
+                w2 = 0.5 + 0.5 * np.cos(2.0 * np.pi * (vg * 3.0 + 2.0 * t_norm) - 2.0 * np.pi * u_w * (3.2 * ax_f) + 0.9)
+                w3 = 0.5 + 0.5 * np.sin(2.0 * np.pi * (vg * 2.4 + t_norm) + 2.0 * np.pi * u_w * (4.2 * ax_f) + 2.1)
+                vapor = 0.46 * w1 + 0.34 * w2 + 0.20 * w3
+                vapor = np.clip((vapor - 0.22) / 0.78, 0.0, 1.0) ** 1.4
+                v_u8 = (vapor * 255.0).astype(np.uint8)
                 v_hi = (
                     np.asarray(
                         Image.fromarray(v_u8, mode="L").resize((rw, rh), Image.Resampling.BICUBIC),
@@ -765,22 +794,20 @@ def generate_flash_micro_motion_mp4(
                     )
                     / 255.0
                 )
-                alpha = np.clip(v_hi * (0.14 + 0.42 * s_norm), 0.0, 0.68)[..., None]
+                alpha = np.clip(v_hi * custom_mask * (0.14 + 0.44 * s_norm), 0.0, 0.68)[..., None]
                 warped = roi_f + (255.0 - roi_f) * steam_tint * alpha
 
             elif mode == "glow":
-                # 无损原图 + 烛火/灯笼暖光有机摇曳（滤色混合不死白）
                 flicker = (
                     0.55
                     + 0.25 * np.sin(phase)
                     + 0.13 * np.sin(2.0 * phase + 1.1)
                     + 0.07 * np.cos(3.0 * phase + 0.4)
                 )
-                g_alpha = np.clip(gauss_mask * flicker * (0.18 + 0.50 * s_norm), 0.0, 0.82)[..., None]
+                g_alpha = np.clip(custom_mask * flicker * (0.18 + 0.50 * s_norm), 0.0, 0.82)[..., None]
                 warped = roi_f + (255.0 - roi_f) * glow_tint * g_alpha
 
             elif mode == "dust":
-                # 无损原图 + 电影感暖光浮尘缓飘
                 dust_layer = np.zeros((rh, rw), dtype=np.float32)
                 for i in range(n_motes):
                     life = (t_norm + mote_p0[i]) % 1.0
@@ -801,20 +828,18 @@ def generate_flash_micro_motion_mp4(
                             st_k[sy0 : sy0 + (dy1 - dy0), sx0 : sx0 + (dx1 - dx0)]
                             * (fade * mote_alpha[i])
                         )
-                d_alpha = np.clip(dust_layer * edge_taper * (0.25 + 0.65 * s_norm), 0.0, 0.88)[..., None]
+                d_alpha = np.clip(dust_layer * custom_mask * (0.28 + 0.65 * s_norm), 0.0, 0.88)[..., None]
                 warped = roi_f + (255.0 - roi_f) * dust_tint * d_alpha
 
             else:
-                # 极柔微风限幅版（最大位移锁定 1.5~4.5px，仅推荐用于飘带/树叶/水面）
                 px_amp = 1.2 + 3.3 * s_norm
-                sx = xx - px_amp * gauss_mask * np.sin(phase - yy * freq_y)
-                sy = yy - (px_amp * 0.25) * gauss_mask * np.cos(phase - xx * freq_y)
+                sx = xx - px_amp * custom_mask * np.sin(phase - yy * freq_y)
+                sy = yy - (px_amp * 0.25) * custom_mask * np.cos(phase - xx * freq_y)
                 warped = _bilinear_sample(roi_f, sx, sy)
 
             frame_buf[y1:y2, x1:x2] = np.clip(warped, 0, 255).astype(np.uint8)
 
             if camera_breathe:
-                # 向红圈中心极缓推进 2.2% 再退回，首尾速度均为 0，无限循环零跳变
                 scale = 1.0 + 0.011 * (1.0 - np.cos(phase))
                 inv_s = 1.0 / scale
                 frame_pil = Image.fromarray(frame_buf, mode="RGB").transform(
@@ -1027,15 +1052,52 @@ try:
 
                         raw_bg_bytes = st.session_state["bg_raw_cache"].get(idx)
                         if raw_bg_bytes:
-                            with st.expander("✨ 电影感局部微动工坊（零扭曲 · 自动回传）", expanded=False):
-                                m_c1, m_c2 = st.columns(2)
-                                with m_c1:
-                                    x_rng = st.slider("左右范围 (%)", 0, 100, (36, 62), key=f"mx_{idx}")
-                                with m_c2:
-                                    y_rng = st.slider("上下范围 (%)", 0, 100, (35, 68), key=f"my_{idx}")
+                            with st.expander("✨ 电影感局部微动工坊（自由涂抹 · 零扭曲）", expanded=False):
+                                mask_rgba = None
+                                x_rng, y_rng = (36, 62), (35, 68)
 
-                                zone_jpg = draw_motion_zone_preview(raw_bg_bytes, x_rng, y_rng, is_landscape=is_landscape)
-                                st.image(zone_jpg, caption="红圈为特效生效区（原图主体保持 100% 锐利不扭曲）", use_container_width=True)
+                                if HAS_CANVAS:
+                                    b_c1, b_c2 = st.columns([1.2, 1])
+                                    with b_c1:
+                                        tool_map = {
+                                            "freedraw": "🖌️ 自由涂抹（画线/多处点涂）",
+                                            "circle": "⭕ 画圆圈",
+                                            "rect": "⬜ 画矩形",
+                                        }
+                                        draw_tool = st.selectbox(
+                                            "涂抹工具",
+                                            list(tool_map.keys()),
+                                            format_func=lambda k: tool_map[k],
+                                            key=f"mtool_{idx}",
+                                        )
+                                    with b_c2:
+                                        brush_w = st.slider("画笔粗细", 10, 80, 32, key=f"mbrush_{idx}")
+
+                                    cw, ch = (560, 315) if is_landscape else (315, 560)
+                                    canvas_bg = Image.open(BytesIO(raw_bg_bytes)).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
+                                    st.caption("直接在图上涂抹生效区（可画线条、画圈或分散涂多处，左下角可撤销/清空）：")
+                                    canvas_res = st_canvas(
+                                        fill_color="rgba(255, 80, 80, 0.35)",
+                                        stroke_width=brush_w,
+                                        stroke_color="rgba(255, 80, 80, 0.55)",
+                                        background_image=canvas_bg,
+                                        update_streamlit=True,
+                                        height=ch,
+                                        width=cw,
+                                        drawing_mode=draw_tool,
+                                        key=f"mcanvas_{idx}",
+                                    )
+                                    if canvas_res is not None and canvas_res.image_data is not None:
+                                        mask_rgba = canvas_res.image_data
+                                else:
+                                    st.info("未检测到画板组件，已自动回退为滑块选区（安装 `pip install streamlit-drawable-canvas-fix` 开启自由涂抹）。")
+                                    m_c1, m_c2 = st.columns(2)
+                                    with m_c1:
+                                        x_rng = st.slider("左右范围 (%)", 0, 100, (36, 62), key=f"mx_{idx}")
+                                    with m_c2:
+                                        y_rng = st.slider("上下范围 (%)", 0, 100, (35, 68), key=f"my_{idx}")
+                                    zone_jpg = draw_motion_zone_preview(raw_bg_bytes, x_rng, y_rng, is_landscape=is_landscape)
+                                    st.image(zone_jpg, caption="红圈为特效生效区", use_container_width=True)
 
                                 mode_map = {
                                     "steam": "🍵 真实茶烟/热气袅袅（无损原图）",
@@ -1061,24 +1123,28 @@ try:
                                 )
 
                                 if st.button("⚡ 生成微动并自动回传背景", key=f"gen_anim_{idx}", type="primary", use_container_width=True):
-                                    with st.spinner("正在渲染 4 秒无缝微动循环..."):
-                                        try:
-                                            mp4_bytes = generate_flash_micro_motion_mp4(
-                                                raw_bg_bytes,
-                                                x_rng,
-                                                y_rng,
-                                                mode=m_mode,
-                                                strength=int(m_str),
-                                                camera_breathe=use_breathe,
-                                                dur=4.0,
-                                                size=target_size,
-                                            )
-                                            st.session_state["px_video_cache"][idx] = mp4_bytes
-                                            st.success("✅ 已自动回传！展开上方「播放当前动态背景」即可预览。")
-                                            time.sleep(0.5)
-                                            st.rerun()
-                                        except Exception as e:
-                                            st.error(f"微动生成失败：{e}")
+                                    if HAS_CANVAS and (mask_rgba is None or int(mask_rgba[:, :, 3].max()) <= 10):
+                                        st.warning("请先用鼠标在上方图片里涂抹至少一处区域。")
+                                    else:
+                                        with st.spinner("正在渲染 4 秒无缝微动循环..."):
+                                            try:
+                                                mp4_bytes = generate_flash_micro_motion_mp4(
+                                                    raw_bg_bytes,
+                                                    x_rng,
+                                                    y_rng,
+                                                    mode=m_mode,
+                                                    strength=int(m_str),
+                                                    camera_breathe=use_breathe,
+                                                    dur=4.0,
+                                                    size=target_size,
+                                                    mask_rgba=mask_rgba,
+                                                )
+                                                st.session_state["px_video_cache"][idx] = mp4_bytes
+                                                st.success("✅ 已自动回传！展开上方「播放当前动态背景」即可预览。")
+                                                time.sleep(0.5)
+                                                st.rerun()
+                                            except Exception as e:
+                                                st.error(f"微动生成失败：{e}")
                     else:
                         st.info("尚未生成此镜素材，点击右侧按钮生成预览。")
 

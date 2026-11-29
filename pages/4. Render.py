@@ -370,33 +370,46 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
     w, h = size
     layers = []
 
-    char_pos = str(row.get("人物位置", "none")).strip().lower()
+    char_pos_raw = str(row.get("人物位置", "none")).strip().lower()
+    char_parts = [p.strip() for p in char_pos_raw.split(":")]
+    char_pos = char_parts[0] if char_parts else "none"
+    try:
+        char_h_ratio = float(char_parts[1]) if len(char_parts) >= 2 and char_parts[1] else CHAR_HEIGHT_RATIO
+    except ValueError:
+        char_h_ratio = CHAR_HEIGHT_RATIO
+    try:
+        char_x_ratio = float(char_parts[2]) if len(char_parts) >= 3 and char_parts[2] else CHAR_MARGIN_X_RATIO
+    except ValueError:
+        char_x_ratio = CHAR_MARGIN_X_RATIO
+
     chart_type = str(row.get("图表类型", "none")).strip().lower()
     chart_data = str(row.get("图表数据", "")).strip()
 
     font_md = get_chinese_font(int(h * BUBBLE_FONT_RATIO), is_title=False)
     font_sm = get_chinese_font(int(h * CARD_FONT_RATIO), is_title=False)
 
-    area_left = int(w * 0.34) if char_pos == "left" else int(w * 0.08)
-    area_right = int(w * 0.66) if char_pos == "right" else int(w * 0.92)
+    area_left = int(w * CHAR_SAFE_AREA_RATIO) if char_pos == "left" else int(w * 0.08)
+    area_right = int(w * (1.0 - CHAR_SAFE_AREA_RATIO)) if char_pos == "right" else int(w * 0.92)
     area_w = area_right - area_left
 
-    # 1. 图层 0（0.05s）：主标题 + 副标题 + 人物立绘
-    base_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    b_draw = ImageDraw.Draw(base_canvas)
-
+    # 1A. 独立图层：顶层人物立绘（尺寸、水平边距、垂直偏移全可控）
     char_spec = str(row.get("出场人物", "")).strip()
     if char_spec and "-" in char_spec and char_pos in ("left", "right"):
         c_name, c_expr = char_spec.split("-", 1)
         for ext in (".png", ".webp"):
             c_file = os.path.join(CHARACTER_DIR, c_name.strip(), f"{c_expr.strip()}{ext}")
             if os.path.exists(c_file):
+                char_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 char_img = Image.open(c_file).convert("RGBA")
-                target_h = int(h * 0.72)
-                target_w = int(char_img.width * (target_h / char_img.height))
+                target_h = max(32, int(h * char_h_ratio))
+                target_w = max(32, int(char_img.width * (target_h / char_img.height)))
                 char_img = char_img.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
-                cx = int(w * 0.04) if char_pos == "left" else (w - target_w - int(w * 0.04))
-                base_canvas.alpha_composite(char_img, dest=(cx, h - target_h))
+                cx = int(w * char_x_ratio) if char_pos == "left" else (w - target_w - int(w * char_x_ratio))
+                cy_pos = h - target_h + int(h * CHAR_OFFSET_Y_RATIO)
+                char_canvas.paste(char_img, (cx, cy_pos), char_img)
+                cbuf = BytesIO()
+                char_canvas.save(cbuf, format="PNG")
+                layers.append({"png": cbuf.getvalue(), "start": 0.05, "dir": "up", "cue": None, "role": "character"})
                 break
 
     title_raw = str(row.get("标题文字", "")).strip()
@@ -426,7 +439,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             tx = center_x - total_title_w // 2
             ty = int(h * 0.32)
         else:
-            tx = int(w * 0.34) if char_pos == "left" else int(w * 0.08)
+            tx = int(w * CHAR_SAFE_AREA_RATIO) if char_pos == "left" else int(w * 0.08)
             ty = int(h * 0.08)
 
         cur_x = tx
@@ -849,11 +862,12 @@ def render_full_video(
                 cx = (bbox[0] + bbox[2]) / 2.0 if bbox else (w / 2.0)
                 cy = (bbox[1] + bbox[3]) / 2.0 if bbox else (h / 2.0)
                 touches_bottom = bool(bbox and bbox[3] >= h - 4)
+                anchor_y = bbox[3] if bbox else h
                 breath_px = 0.0 if touches_bottom else CARD_BREATH_PX
 
                 next_pad = f"bg{v_in_idx}"
                 if lyr.get("role") == "title":
-                    # 主标题与人物立绘：干脆上浮出现后彻底静止，稳重不晃动
+                    # 主副标题：干脆上浮出现后彻底静止，清晰不晃眼
                     t_snap = 0.22
                     y_expr = f"if(between({dt},0,{t_snap:.2f}),{int(h*0.04)}*pow(1-({dt}/{t_snap:.2f}),3),0)"
                     vf_chains.append(
@@ -865,20 +879,46 @@ def render_full_video(
                     vf_chains.append(
                         f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='0':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
-                else:
-                    # 卡片、时间轴节点、柱状图：出场瞬间 Q 弹放大 + 调皮微晃一下，随后彻底钉住
-                    amp = CARD_BOUNCE_AMP
-                    s_expr = f"if(between({dt},0,{snap:.3f}),1-{amp:.2f}*exp(-6.5*{p})*cos(13.5*{p}),1)"
-                    dx_wobble = f"{int(w*0.012*(amp/0.28))}*exp(-6.5*{p})*sin(15.0*{p})"
-                    dy_bounce = f"{int(h*0.045)}*exp(-6.5*{p})*cos(11.0*{p})"
-                    dy_breath = f"if(gt(t,{t0+snap:.2f}),{breath_px:.1f}*sin((t-{t0+snap:.2f})*2.5),0)" if breath_px > 0 else "0"
+                elif lyr.get("role") == "character":
+                    # 顶层人物立绘：独立参数控制，底部锚定 anchor_y，纵向拉伸+横向挤压回弹+微晃
+                    c_snap = max(0.20, float(globals().get("CHAR_ANIM_SPEED", 0.55)))
+                    c_dt = f"(t-{t0:.2f})"
+                    c_p = f"({c_dt}/{c_snap:.3f})"
+                    c_amp = float(globals().get("CHAR_BOUNCE_AMP", 0.25))
 
-                    x_expr = f"{cx:.1f}*(1-({s_expr}))+if(between({dt},0,{snap:.3f}),{dx_wobble},0)"
-                    y_expr = f"{cy:.1f}*(1-({s_expr}))+if(between({dt},0,{snap:.3f}),{dy_bounce},{dy_breath})"
+                    c_base_s = f"(1-0.45*exp(-6.0*{c_p})*cos(10.0*{c_p}))"
+                    c_stretch = f"({c_amp * 0.60:.3f}*exp(-5.5*{c_p})*sin(14.0*{c_p}))"
+                    c_sx = f"if(between({c_dt},0,{c_snap:.3f}),{c_base_s}+{c_stretch},1)"
+                    c_sy = f"if(between({c_dt},0,{c_snap:.3f}),{c_base_s}-{c_stretch},1)"
+                    c_wobble = f"{int(w*0.012*(c_amp/0.25))}*exp(-5.0*{c_p})*sin(13.0*{c_p})"
+
+                    x_expr = f"{cx:.1f}*(1-({c_sx}))+if(between({c_dt},0,{c_snap:.3f}),{c_wobble},0)"
+                    y_expr = f"{anchor_y}*(1-({c_sy}))"
 
                     scaled_pad = f"fgs{v_in_idx}"
                     vf_chains.append(
-                        f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({s_expr})/2)*2)':h='max(16,trunc(ih*({s_expr})/2)*2)':eval=frame[{scaled_pad}]"
+                        f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({c_sx})/2)*2)':h='max(16,trunc(ih*({c_sy})/2)*2)':eval=frame[{scaled_pad}]"
+                    )
+                    vf_chains.append(
+                        f"[{prev_pad}][{scaled_pad}]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                    )
+                else:
+                    # 卡片、气泡、时间轴节点、柱状图：果冻拉伸变形放大 + 调皮晃悠，随后彻底钉住
+                    amp = CARD_BOUNCE_AMP
+                    base_s = f"(1-0.55*exp(-5.8*{p})*cos(10.5*{p}))"
+                    stretch = f"({amp * 0.72:.3f}*exp(-5.0*{p})*sin(14.5*{p}))"
+                    sx_expr = f"if(between({dt},0,{snap:.3f}),{base_s}+{stretch},1)"
+                    sy_expr = f"if(between({dt},0,{snap:.3f}),{base_s}-{stretch},1)"
+                    dx_wobble = f"{int(w*0.016*(amp/0.30))}*exp(-4.8*{p})*sin(13.5*{p})"
+                    dy_bounce = f"{int(h*0.042)}*exp(-5.5*{p})*cos(10.5*{p})"
+                    dy_breath = f"if(gt(t,{t0+snap:.2f}),{breath_px:.1f}*sin((t-{t0+snap:.2f})*2.5),0)" if breath_px > 0 else "0"
+
+                    x_expr = f"{cx:.1f}*(1-({sx_expr}))+if(between({dt},0,{snap:.3f}),{dx_wobble},0)"
+                    y_expr = f"{cy:.1f}*(1-({sy_expr}))+if(between({dt},0,{snap:.3f}),{dy_bounce},{dy_breath})"
+
+                    scaled_pad = f"fgs{v_in_idx}"
+                    vf_chains.append(
+                        f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({sx_expr})/2)*2)':h='max(16,trunc(ih*({sy_expr})/2)*2)':eval=frame[{scaled_pad}]"
                     )
                     vf_chains.append(
                         f"[{prev_pad}][{scaled_pad}]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"

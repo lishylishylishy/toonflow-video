@@ -1099,51 +1099,6 @@ if missing_visual:
 if missing_voice:
     st.warning(f"⚠️ 镜头 {', '.join(missing_voice)} 尚未在第二页生成配音（合成时将暂用静音填充）。")
 
-    if has_voi:
-        dur = voi_dur
-        v_bytes = voi_item["bytes"]
-    else:
-        try:
-            dur = float(row.get("片段时长", 5.0))
-        except (ValueError, TypeError):
-            dur = 5.0
-        dur = max(1.0, dur)
-        v_bytes = create_silent_wav(dur)
-
-    if cur_vis_preview is not None:
-        vis_bytes = cur_vis_preview
-    else:
-        buf = BytesIO()
-        Image.new("RGB", (1920, 1080), (15, 20, 28)).save(buf, format="JPEG")
-        vis_bytes = buf.getvalue()
-
-    sfx_item = sfx_final_cache.get(idx)
-    ready_scenes.append({
-        "idx": idx,
-        "seq": seq,
-        "row": row,
-        "duration": dur,
-        "raw_bg_bytes": cur_raw_bg,
-        "visual_bytes": vis_bytes,
-        "px_video_bytes": cur_px_video,
-        "voice_bytes": v_bytes,
-        "sfx_bytes": sfx_item["bytes"] if sfx_item else None,
-        "voice_text": str(row.get("配音文字", "")).strip(),
-    })
-
-total_video_sec = sum(s["duration"] for s in ready_scenes)
-
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("总分镜数", f"{len(ready_scenes)} 镜")
-m2.metric("视觉画面就绪", f"{len(ready_scenes) - len(missing_visual)} / {len(ready_scenes)}")
-m3.metric("精确配音就绪", f"{len(ready_scenes) - len(missing_voice)} / {len(ready_scenes)}")
-m4.metric("成片预计总时长", f"{total_video_sec:.1f} 秒")
-
-if missing_visual:
-    st.warning(f"⚠️ 镜头 {', '.join(missing_visual)} 尚未在第一页生成画面预览（合成时将暂用深色网格底占位）。")
-if missing_voice:
-    st.warning(f"⚠️ 镜头 {', '.join(missing_voice)} 尚未在第二页生成配音（合成时将暂用静音填充）。")
-
 # 2. 成片渲染参数配置
 st.markdown("---")
 st.markdown("### 2. 后期包装与混音参数")

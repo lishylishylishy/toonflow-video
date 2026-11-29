@@ -18,6 +18,7 @@ st.set_page_config(page_title="Gemini AI 配音控制台", page_icon="🎙️", 
 @st.cache_resource
 def get_global_store() -> dict:
     return {
+        "script_data": [],
         "bg_raw_cache": {},
         "px_video_cache": {},
         "px_offset_map": {},
@@ -28,8 +29,7 @@ def get_global_store() -> dict:
         "sfx_final_cache": {},
         "final_rendered_mp4": None,
     }
-
-
+    
 _store = get_global_store()
 for _k, _v in _store.items():
     if _k not in st.session_state:
@@ -345,8 +345,23 @@ if not GEMINI_API_KEY:
 
 st.session_state["audio_cache"] = _store["audio_cache"]
 st.session_state["voice_cache"] = _store["voice_cache"]
+if not st.session_state.get("script_data") and _store.get("script_data"):
+    st.session_state["script_data"] = _store["script_data"]
 if "char_voice_binding" not in st.session_state:
     st.session_state["char_voice_binding"] = {}
+
+
+def _norm_seq(val, fallback: int) -> str:
+    raw = str(val).strip()
+    if not raw:
+        return str(fallback)
+    try:
+        if float(raw).is_integer():
+            return str(int(float(raw)))
+    except ValueError:
+        pass
+    return raw
+
 
 col_m, col_t, col_b = st.columns([2, 1.3, 1.2])
 with col_m:
@@ -363,13 +378,148 @@ with col_t:
 with col_b:
     st.write("")
     st.write("")
-    if st.button("📥 从表格读取最新脚本", use_container_width=True):
-        with st.spinner(f"正在读取 {target_tab}..."):
+    if st.button("📥 从表格读取最新脚本", help="同步 Google 表格最新增删改，并按【序号】自动重排已生成的配音、图片与音效标签，不会清空旧缓存", use_container_width=True):
+        with st.spinner(f"正在同步 {target_tab} 并按序号重排素材标签..."):
             try:
-                st.session_state.script_data = fetch_script_data(target_tab)
-                st.session_state["audio_cache"].clear()
-                st.session_state["voice_cache"].clear()
-                st.success(f"已读取 `{target_tab}` 最新脚本！")
+                old_records = st.session_state.get("script_data") or _store.get("script_data") or []
+                new_records = fetch_script_data(target_tab)
+
+                if old_records:
+                    # 1. 按【序号】暂存本页已生成的精确配音与分组配音
+                    old_voice_by_seq = {}
+                    for old_i, old_r in enumerate(old_records):
+                        seq_norm = _norm_seq(old_r.get("序号", ""), old_i + 1)
+                        if old_i in st.session_state["voice_cache"]:
+                            old_voice_by_seq[seq_norm] = st.session_state["voice_cache"][old_i]
+
+                    old_audio_by_seq = {}
+                    old_audio_by_grp_sig = {}
+                    old_dub_lines = [
+                        (r_idx, r) for r_idx, r in enumerate(old_records)
+                        if str(r.get("配音文字", "")).strip()
+                    ]
+                    for dub_i, (r_idx, r) in enumerate(old_dub_lines):
+                        seq_norm = _norm_seq(r.get("序号", ""), r_idx + 1)
+                        if dub_i in st.session_state["audio_cache"]:
+                            old_audio_by_seq[seq_norm] = st.session_state["audio_cache"][dub_i]
+
+                    old_segs_tmp = [
+                        {
+                            "idx": dub_i,
+                            "raw_idx": r_idx,
+                            "seq": str(r.get("序号", dub_i + 1)).strip(),
+                            "char": str(r.get("配音人物", "")).strip() or "旁白",
+                            "text": str(r.get("配音文字", "")).strip(),
+                            "tone": str(r.get("配音语气", "")).strip(),
+                        }
+                        for dub_i, (r_idx, r) in enumerate(old_dub_lines)
+                    ]
+                    for og in group_segments(old_segs_tmp, split_every_line=False):
+                        if og["group_idx"] in st.session_state["audio_cache"]:
+                            sig = f"{og['start_seq']}_{og['end_seq']}_{og['char']}"
+                            old_audio_by_grp_sig[sig] = st.session_state["audio_cache"][og["group_idx"]]
+
+                    # 2. 按新表格的【序号】恢复 voice_cache 与 audio_cache
+                    rebuilt_voice = {}
+                    for new_i, new_r in enumerate(new_records):
+                        seq_norm = _norm_seq(new_r.get("序号", ""), new_i + 1)
+                        if seq_norm in old_voice_by_seq:
+                            rebuilt_voice[int(new_i)] = old_voice_by_seq[seq_norm]
+                        elif seq_norm in old_audio_by_seq:
+                            wav_b = old_audio_by_seq[seq_norm]["bytes"]
+                            rebuilt_voice[int(new_i)] = {
+                                "bytes": wav_b,
+                                "duration": round(get_wav_duration(wav_b), 2),
+                                "filename": old_audio_by_seq[seq_norm].get("filename", f"片段{seq_norm}.wav"),
+                            }
+
+                    st.session_state["voice_cache"].clear()
+                    st.session_state["voice_cache"].update(rebuilt_voice)
+
+                    new_dub_lines = [
+                        (r_idx, r) for r_idx, r in enumerate(new_records)
+                        if str(r.get("配音文字", "")).strip()
+                    ]
+                    new_segs_tmp = [
+                        {
+                            "idx": dub_i,
+                            "raw_idx": r_idx,
+                            "seq": str(r.get("序号", dub_i + 1)).strip(),
+                            "char": str(r.get("配音人物", "")).strip() or "旁白",
+                            "text": str(r.get("配音文字", "")).strip(),
+                            "tone": str(r.get("配音语气", "")).strip(),
+                        }
+                        for dub_i, (r_idx, r) in enumerate(new_dub_lines)
+                    ]
+                    cur_per_line = st.session_state.get("voice_gen_mode_radio", "🎯").startswith("🎯")
+                    rebuilt_audio = {}
+                    for ng in group_segments(new_segs_tmp, split_every_line=cur_per_line):
+                        g_i = ng["group_idx"]
+                        if len(ng["items"]) == 1:
+                            it = ng["items"][0]
+                            seq_norm = _norm_seq(it["seq"], it["raw_idx"] + 1)
+                            if it["raw_idx"] in rebuilt_voice:
+                                rebuilt_audio[g_i] = {
+                                    "filename": ng["filename"],
+                                    "bytes": rebuilt_voice[it["raw_idx"]]["bytes"],
+                                }
+                            elif seq_norm in old_audio_by_seq:
+                                rebuilt_audio[g_i] = old_audio_by_seq[seq_norm]
+                        else:
+                            sig = f"{ng['start_seq']}_{ng['end_seq']}_{ng['char']}"
+                            if sig in old_audio_by_grp_sig:
+                                rebuilt_audio[g_i] = old_audio_by_grp_sig[sig]
+
+                    st.session_state["audio_cache"].clear()
+                    st.session_state["audio_cache"].update(rebuilt_audio)
+
+                    # 3. 同步按【序号】重排其他页面的图文与音效缓存
+                    cross_keys = ["bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "sfx_final_cache"]
+                    cross_by_seq = {}
+                    for old_i, old_r in enumerate(old_records):
+                        seq_norm = _norm_seq(old_r.get("序号", ""), old_i + 1)
+                        bucket = {ck: _store[ck][old_i] for ck in cross_keys if ck in _store and old_i in _store[ck]}
+                        if bucket:
+                            cross_by_seq[seq_norm] = bucket
+
+                    for ck in cross_keys:
+                        if ck in _store and isinstance(_store[ck], dict):
+                            rebuilt_c = {k: v for k, v in _store[ck].items() if not isinstance(k, int)}
+                            for new_i, new_r in enumerate(new_records):
+                                seq_norm = _norm_seq(new_r.get("序号", ""), new_i + 1)
+                                if seq_norm in cross_by_seq and ck in cross_by_seq[seq_norm]:
+                                    rebuilt_c[int(new_i)] = cross_by_seq[seq_norm][ck]
+                            _store[ck].clear()
+                            _store[ck].update(rebuilt_c)
+                            st.session_state[ck] = _store[ck]
+
+                    if "sfx_cache" in _store and isinstance(_store["sfx_cache"], dict):
+                        old_sfx_by_seq = {}
+                        for old_i, old_r in enumerate(old_records):
+                            seq_norm = _norm_seq(old_r.get("序号", ""), old_i + 1)
+                            raw_seq = str(old_r.get("序号", old_i + 1)).strip() or str(old_i + 1)
+                            old_k = f"{old_i}_{raw_seq}"
+                            if old_k in _store["sfx_cache"]:
+                                old_sfx_by_seq[seq_norm] = _store["sfx_cache"][old_k]
+                        rebuilt_sfx = {}
+                        for new_i, new_r in enumerate(new_records):
+                            seq_norm = _norm_seq(new_r.get("序号", ""), new_i + 1)
+                            raw_seq = str(new_r.get("序号", new_i + 1)).strip() or str(new_i + 1)
+                            if seq_norm in old_sfx_by_seq:
+                                rebuilt_sfx[f"{new_i}_{raw_seq}"] = old_sfx_by_seq[seq_norm]
+                        _store["sfx_cache"].clear()
+                        _store["sfx_cache"].update(rebuilt_sfx)
+                        st.session_state["sfx_cache"] = _store["sfx_cache"]
+
+                # 清理旧文本框状态，防止插入行后输入框显示错位台词
+                for k in list(st.session_state.keys()):
+                    if k.startswith(("prompt_", "instruct_")):
+                        del st.session_state[k]
+
+                _store["script_data"] = new_records
+                st.session_state["script_data"] = new_records
+                st.session_state["shared_script_df"] = pd.DataFrame(new_records)
+                st.rerun()
             except Exception as e:
                 st.error(f"读取失败：{e}")
 
@@ -381,6 +531,7 @@ gen_mode = st.radio(
         "🎭 连续同角色合并生成（原版短剧模式 · 连续同角色一次生成省 API 额度）",
     ],
     horizontal=True,
+    key="voice_gen_mode_radio",
 )
 is_per_line_mode = gen_mode.startswith("🎯")
 

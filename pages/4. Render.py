@@ -399,15 +399,15 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 base_canvas.alpha_composite(char_img, dest=(cx, h - target_h))
                 break
 
-    title_raw = str(row.get("标题文字", "")).strip()
+title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
         font_lg = get_chinese_font(int(h * TITLE_FONT_RATIO), is_title=True)
         font_sub = get_chinese_font(int(h * SUBTITLE_FONT_RATIO), is_title=False)
         parts = title_raw.split("|")
-        tx = int(w * 0.34) if char_pos == "left" else int(w * 0.08)
-        ty = int(h * 0.08)
 
-        cur_x = tx
+        # 先拆词并计算主标题总宽度，方便 bubble 类型精确居中
+        tokens = []
+        total_title_w = 0
         for token in re.split(r"(\[.*?\])", parts[0]):
             if not token:
                 continue
@@ -415,12 +415,34 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 clean_t, col = token[1:-1], COLOR_TITLE_HIGHLIGHT
             else:
                 clean_t, col = token, COLOR_TITLE_MAIN
+            tb = b_draw.textbbox((0, 0), clean_t, font=font_lg)
+            tw = tb[2] - tb[0]
+            tokens.append((clean_t, col, tw))
+            total_title_w += tw + 4
+        if tokens:
+            total_title_w -= 4
+
+        if chart_type == "bubble":
+            center_x = (area_left + area_right) // 2
+            tx = center_x - total_title_w // 2
+            ty = int(h * 0.32)
+        else:
+            tx = int(w * 0.34) if char_pos == "left" else int(w * 0.08)
+            ty = int(h * 0.08)
+
+        cur_x = tx
+        for clean_t, col, tw in tokens:
             b_draw.text((cur_x, ty), clean_t, fill=col, font=font_lg)
-            bbox = b_draw.textbbox((cur_x, ty), clean_t, font=font_lg)
-            cur_x = bbox[2] + 4
+            cur_x += tw + 4
 
         if len(parts) > 1 and parts[1].strip():
-            b_draw.text((tx, ty + int(h * 0.088)), parts[1].strip(), fill=COLOR_SUBTITLE, font=font_sub)
+            sub_str = parts[1].strip()
+            if chart_type == "bubble":
+                sb = b_draw.textbbox((0, 0), sub_str, font=font_sub)
+                sub_x = ((area_left + area_right) // 2) - (sb[2] - sb[0]) // 2
+                b_draw.text((sub_x, ty + int(h * 0.095)), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
+            else:
+                b_draw.text((tx, ty + int(h * 0.088)), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
 
         if title_raw or (char_spec and char_pos in ("left", "right")):
             buf = BytesIO()
@@ -433,12 +455,20 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
     if chart_type == "bubble" and chart_data:
         c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         d = ImageDraw.Draw(c)
-        bx = int(w * 0.52) if char_pos != "right" else int(w * 0.10)
-        by = int(h * 0.14)
-        bw = min(int(w * 0.42), max(int(w * 0.22), len(chart_data) * int(h * 0.042) + int(w * 0.05)))
+        b_tb = d.textbbox((0, 0), chart_data, font=font_md)
+        text_w = b_tb[2] - b_tb[0]
+        text_h = b_tb[3] - b_tb[1]
+
+        bw = max(int(w * 0.16), text_w + int(w * 0.06))
         bh = int(h * 0.088)
+        bx = ((area_left + area_right) // 2) - bw // 2
+        by = int(h * 0.54)
+
         draw_metal_box(c, (bx, by, bx + bw, by + bh), bh // 2, COLOR_THEME_PRIMARY, a_top=185, a_bot=85)
-        d.text((bx + int(w * 0.022), by + int(bh * 0.22)), chart_data, fill=COLOR_TITLE_MAIN, font=font_md)
+        text_x = bx + (bw - text_w) // 2
+        text_y = by + (bh - text_h) // 2 - b_tb[1]
+        d.text((text_x, text_y), chart_data, fill=COLOR_TITLE_MAIN, font=font_md)
+
         buf = BytesIO()
         c.save(buf, format="PNG")
         layers.append({"png": buf.getvalue(), "start": min(1.2, duration * 0.2), "dir": "up", "cue": "pop"})

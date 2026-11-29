@@ -23,31 +23,42 @@ st.set_page_config(page_title="全自动视频合成中心", page_icon="🎞️"
 # ==============================================================================
 
 # 1. Google 表格数据源配置
-DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"  # Google 表格完整链接
-TAB_NAME_MOTION = "motion-Script"               # 分镜脚本所在的工作表（Tab）名称
-CHARACTER_DIR = os.path.join("assets", "characters")  # 人物立绘素材存放目录
+DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
+TAB_NAME_MOTION = "motion-Script"
+CHARACTER_DIR = os.path.join("assets", "characters")
 
-# 2. 双字体配置（填入你上传到 assets/ 目录下的字体文件名，支持部分关键词匹配）
+# 2. 双字体配置
 FONT_FILE_TITLE = "SUPERheavy.ttf"              # 【粗体】用于顶部主标题、大数字强调
 FONT_FILE_BODY = "heavyPOP.ttf"                 # 【正文字体】用于副标题、卡片内容、时间轴及底部字幕
 
-# 3. 画面前景字号比例设置（按视频画面高度 h 的百分比计算，自动适配 1080p 与 720p）
-TITLE_FONT_RATIO = 0.062                        # 顶部主标题字号比例（1080p 下约 67px）
-SUBTITLE_FONT_RATIO = 0.034                     # 顶部副标题字号比例（1080p 下约 37px）
-BUBBLE_FONT_RATIO = 0.038                       # 气泡提示文字字号比例（1080p 下约 41px）
-CARD_FONT_RATIO = 0.031                         # 卡片正文、柱状图/折线图标签字号比例（1080p 下约 33px）
-TIMELINE_DESC_RATIO = 0.025                     # 时间轴节点下方说明小字比例（1080p 下约 27px）
+# 3. 画面配色自定义区（RGB 颜色值，按需直接修改数字即可）
+COLOR_TITLE_MAIN = (255, 255, 255)              # 主标题普通文字颜色（默认纯白）
+COLOR_TITLE_HIGHLIGHT = (250, 204, 21)          # 主标题 [方括号] 强调词颜色（默认金黄）
+COLOR_SUBTITLE = (220, 230, 245)                # 顶部副标题颜色（默认浅银蓝）
+COLOR_THEME_PRIMARY = (56, 142, 245)            # 图表/卡片默认主色调（默认科技蓝）
+COLOR_THEME_ACCENT = (245, 166, 35)             # 图表/卡片默认强调色（默认琥珀橙）
 
-# 4. 底部自动烧录硬字幕字号（按高度比例自动适配 1080p/720p，避免切分辨率时字幕忽大忽小）
-CAPTION_RATIO_LANDSCAPE = 0.030                 # 16:9 横屏字幕占画面高度比例（1080p 约 32px，720p 约 22px）
-CAPTION_RATIO_PORTRAIT = 0.016                  # 9:16 竖屏字幕占画面高度比例（1080p 约 31px，720p 约 20px）
+# 4. 画面前景字号比例设置（按视频画面高度 h 的百分比计算，自动适配 1080p 与 720p）
+TITLE_FONT_RATIO = 0.068                        # 顶部主标题字号比例
+SUBTITLE_FONT_RATIO = 0.035                     # 顶部副标题字号比例
+BUBBLE_FONT_RATIO = 0.040                       # 气泡提示文字字号比例
+CARD_FONT_RATIO = 0.040                         # 卡片正文、柱状图/折线图标签字号比例
+TIMELINE_DESC_RATIO = 0.035                     # 时间轴节点下方说明小字比例
 
-# 5. 默认混音与运镜参数
-DEFAULT_VOICE_GAIN = 1.35                       # 人声配音音量增益倍数（1.0 为原音量，1.35 更清晰洪亮）
+# 5. 底部硬字幕字号与位置配置
+CAPTION_RATIO_LANDSCAPE = 0.024                 # 16:9 横屏字幕字号比例（1080p 约 26px）
+CAPTION_RATIO_PORTRAIT = 0.015                  # 9:16 竖屏字幕字号比例
+CAPTION_MARGIN_V_RATIO = 0.012                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
+
+# 6. 卡片动效速度与出场节奏
+CARD_ANIM_SPEED = 0.18                          # 单张卡片滑入动画耗时（秒，改大变慢、改小变快）
+CARD_TIMELINE_SPAN = 0.72                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.72 = 前72%时间平均分配）
+
+# 7. 默认混音与运镜参数
+DEFAULT_VOICE_GAIN = 1.35                       # 人声配音音量增益倍数
 DEFAULT_SFX_VOLUME = 0.35                       # 环境音/动效默认音量（0.0 ~ 1.0）
 DEFAULT_BGM_VOLUME = 0.12                       # 全局背景音乐默认音量（0.0 ~ 0.5）
-DEFAULT_KEN_BURNS = False                       # 是否默认开启背景图微幅推进（False = 背景完全静止稳重）
-
+DEFAULT_KEN_BURNS = False                       # 是否默认开启背景图微幅推进
 
 # ==============================================================================
 # 💾 【跨页面持久化缓存初始化】
@@ -178,6 +189,32 @@ def make_ui_cue_wav(kind: str = "whoosh") -> bytes:
     return buf.getvalue()
 
 
+def resolve_bar_color(label: str, raw_v: str, is_last: bool) -> tuple[int, int, int, int]:
+    """根据柱状图标签或数值中的颜色词（如紫色、朱色、绿色）自动匹配真实颜色"""
+    combined = f"{label} {raw_v}"
+    hex_m = re.search(r"#([0-9a-fA-F]{6})", combined)
+    if hex_m:
+        hx = hex_m.group(1)
+        return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), 245)
+
+    color_keywords = [
+        (("紫",), (147, 51, 234, 245)),
+        (("朱", "赤", "绯", "红"), (220, 38, 38, 245)),
+        (("绿", "翠", "碧"), (22, 163, 74, 245)),
+        (("青",), (13, 148, 136, 245)),
+        (("蓝", "靛"), (37, 99, 235, 245)),
+        (("黄", "金"), (234, 179, 8, 245)),
+        (("橙", "橘"), (245, 166, 35, 245)),
+        (("黑", "玄", "墨"), (51, 65, 85, 245)),
+        (("白", "素", "银"), (226, 232, 240, 245)),
+    ]
+    for keys, rgba in color_keywords:
+        if any(k in combined for k in keys):
+            return rgba
+    base = COLOR_THEME_ACCENT if is_last else COLOR_THEME_PRIMARY
+    return (*base, 245)
+
+
 def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0) -> list[dict]:
     """
     将标题、人物、图表/卡片拆分为独立透明图层，使用 2 倍超采样抗锯齿渲染清晰边缘。
@@ -192,12 +229,11 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
     font_md = get_chinese_font(int(h * BUBBLE_FONT_RATIO), is_title=False)
     font_sm = get_chinese_font(int(h * CARD_FONT_RATIO), is_title=False)
 
-    # 左右安全边距（避免卡片或时间轴贴边截断）
     area_left = int(w * 0.34) if char_pos == "left" else int(w * 0.08)
     area_right = int(w * 0.66) if char_pos == "right" else int(w * 0.92)
     area_w = area_right - area_left
 
-    # 1. 图层 0（0.05s）：主标题（粗体） + 副标题（正文体） + 人物立绘
+    # 1. 图层 0（0.05s）：主标题 + 副标题 + 人物立绘
     base_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     b_draw = ImageDraw.Draw(base_canvas)
 
@@ -228,23 +264,23 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             if not token:
                 continue
             if token.startswith("[") and token.endswith("]"):
-                clean_t, col = token[1:-1], (250, 204, 21)
+                clean_t, col = token[1:-1], COLOR_TITLE_HIGHLIGHT
             else:
-                clean_t, col = token, (255, 255, 255)
+                clean_t, col = token, COLOR_TITLE_MAIN
             b_draw.text((cur_x, ty), clean_t, fill=col, font=font_lg)
             bbox = b_draw.textbbox((cur_x, ty), clean_t, font=font_lg)
             cur_x = bbox[2] + 4
 
         if len(parts) > 1 and parts[1].strip():
-            b_draw.text((tx, ty + int(h * 0.088)), parts[1].strip(), fill=(220, 230, 245), font=font_sub)
+            b_draw.text((tx, ty + int(h * 0.088)), parts[1].strip(), fill=COLOR_SUBTITLE, font=font_sub)
 
     if title_raw or (char_spec and char_pos in ("left", "right")):
         buf = BytesIO()
         base_canvas.save(buf, format="PNG")
         layers.append({"png": buf.getvalue(), "start": 0.05, "dir": "up", "cue": "pop"})
 
-    # 2. 图表/卡片依次果决弹出（按总时长前 72% 均匀分配节奏）
-    usable_span = max(1.0, duration * 0.72)
+    # 2. 图表/卡片依次果决弹出（按顶部配置的 CARD_TIMELINE_SPAN 均匀分配出场时间）
+    usable_span = max(1.0, duration * CARD_TIMELINE_SPAN)
 
     if chart_type == "bubble" and chart_data:
         c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -253,8 +289,8 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         by = int(h * 0.14)
         bw = min(int(w * 0.42), max(int(w * 0.22), len(chart_data) * int(h * 0.042) + int(w * 0.05)))
         bh = int(h * 0.088)
-        d.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(217, 145, 38, 245))
-        d.text((bx + int(w * 0.022), by + int(bh * 0.22)), chart_data, fill=(255, 255, 255, 255), font=font_md)
+        d.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(*COLOR_THEME_ACCENT, 245))
+        d.text((bx + int(w * 0.022), by + int(bh * 0.22)), chart_data, fill=COLOR_TITLE_MAIN, font=font_md)
         buf = BytesIO()
         c.save(buf, format="PNG")
         layers.append({"png": buf.getvalue(), "start": min(1.2, duration * 0.2), "dir": "up", "cue": "pop"})
@@ -262,7 +298,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
     elif chart_type == "timeline" and chart_data:
         items = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
         if items:
-            cy = int(h * 0.54)
+            cy = int(h * 0.52)
             count = len(items)
             gap_px = int(w * 0.02)
             card_w = min(int(w * 0.20), max(int(w * 0.13), (area_w - gap_px * (count - 1)) // count))
@@ -271,7 +307,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             step = (last_x - first_x) // max(1, count - 1) if count > 1 else 0
 
             line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            ImageDraw.Draw(line_c).line([(first_x, cy), (last_x, cy)], fill=(56, 142, 245, 235), width=max(5, int(h * 0.008)))
+            ImageDraw.Draw(line_c).line([(first_x, cy), (last_x, cy)], fill=(*COLOR_THEME_PRIMARY, 235), width=max(5, int(h * 0.008)))
             lbuf = BytesIO()
             line_c.save(lbuf, format="PNG")
             layers.append({"png": lbuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
@@ -281,7 +317,6 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             box_bottom_offset = int(h * 0.205)
 
             for i, (t_node, desc) in enumerate(items):
-                # 2 倍超采样绘制圆点与圆角卡片，彻底消除边缘锯齿与模糊
                 ss = 2
                 c = Image.new("RGBA", (w * ss, h * ss), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)
@@ -292,7 +327,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
 
                 d.ellipse(
                     [px - r_ss, cy_ss - r_ss, px + r_ss, cy_ss + r_ss],
-                    fill=(245, 166, 35, 255),
+                    fill=(*COLOR_THEME_ACCENT, 255),
                     outline=(255, 255, 255, 255),
                     width=max(4, int(h * 0.004 * ss)),
                 )
@@ -302,14 +337,14 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 d.text(
                     (px - cw_ss // 2 + int(w * 0.006 * ss), cy_ss - int(h * 0.082 * ss)),
                     t_node.strip(),
-                    fill=(250, 204, 21, 255),
+                    fill=COLOR_TITLE_HIGHLIGHT,
                     font=font_sm_2x,
                 )
                 d.rounded_rectangle(
                     [px - cw_ss // 2, cy_ss + box_top_offset * ss, px + cw_ss // 2, cy_ss + box_bottom_offset * ss],
                     radius=int(h * 0.016 * ss),
                     fill=(18, 25, 38, 225),
-                    outline=(245, 166, 35, 210),
+                    outline=(*COLOR_THEME_ACCENT, 210),
                     width=max(3, int(h * 0.003 * ss)),
                 )
                 desc_str = desc.strip()
@@ -335,18 +370,18 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             count = len(cards)
             gap = int(w * 0.02)
             card_w = (area_w - gap * (count - 1)) // count
-            card_top = int(h * 0.34)
-            card_bottom = int(h * 0.82)
+            card_top = int(h * 0.32)
+            card_bottom = int(h * 0.78)
             header_h = int(h * 0.092)
             for i, (c_title, c_body) in enumerate(cards):
                 c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)
                 cx1 = area_left + i * (card_w + gap)
                 cx2 = cx1 + card_w
-                accent = (245, 166, 35, 245) if i == count - 1 else (56, 142, 245, 245)
+                accent = (*COLOR_THEME_ACCENT, 245) if i == count - 1 else (*COLOR_THEME_PRIMARY, 245)
                 d.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=int(h * 0.022), fill=(15, 20, 30, 220), outline=accent, width=max(3, int(h * 0.004)))
                 d.rounded_rectangle([cx1, card_top, cx2, card_top + header_h], radius=int(h * 0.022), fill=accent)
-                d.text((cx1 + int(w * 0.014), card_top + int(header_h * 0.24)), c_title.strip(), fill=(255, 255, 255, 255), font=font_sm)
+                d.text((cx1 + int(w * 0.014), card_top + int(header_h * 0.24)), c_title.strip(), fill=COLOR_TITLE_MAIN, font=font_sm)
                 body_str = c_body.strip()
                 line_len = max(5, (card_w - int(w * 0.028)) // int(h * CARD_FONT_RATIO * 1.05))
                 wrapped = [body_str[j : j + line_len] for j in range(0, len(body_str), line_len)]
@@ -365,13 +400,15 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         for seg in chart_data.split(","):
             if "=" in seg:
                 k, v = seg.split("=", 1)
-                num_match = re.search(r"[-+]?\d*\.?\d+", v)
-                pairs.append((k.strip(), float(num_match.group()) if num_match else 1.0, v.strip()))
+                clean_v_display = re.sub(r"#[0-9a-fA-F]{6}", "", v).strip()
+                num_match = re.search(r"[-+]?\d*\.?\d+", clean_v_display)
+                pairs.append((k.strip(), float(num_match.group()) if num_match else None, clean_v_display, v.strip()))
         if pairs:
-            area_top = int(h * 0.34)
-            area_bottom = int(h * 0.80)
+            area_top = int(h * 0.32)
+            area_bottom = int(h * 0.75)  # 上移底线，为底部字幕留足安全间距
             area_h = area_bottom - area_top
-            max_val = max(p[1] for p in pairs) or 1.0
+            has_nums = any(p[1] is not None for p in pairs)
+            max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
 
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             ImageDraw.Draw(axis_c).line([(area_left, area_bottom), (area_right, area_bottom)], fill=(180, 195, 215, 220), width=max(3, int(h * 0.004)))
@@ -382,16 +419,17 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             count = len(pairs)
             bar_w = min(int(w * 0.09), int(area_w / (count * 1.8)))
             gap = (area_w - bar_w * count) // (count + 1)
-            for i, (label, val, raw_v) in enumerate(pairs):
+            for i, (label, val, disp_v, raw_v) in enumerate(pairs):
                 c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)
                 bx = area_left + gap + i * (bar_w + gap)
-                bh = max(int(h * 0.03), int((val / max_val) * (area_h * 0.82)))
+                ratio_h = (val / max_val) * 0.82 if (has_nums and val is not None) else 0.68
+                bh = max(int(h * 0.03), int(ratio_h * area_h))
                 by = area_bottom - bh
-                color = (245, 166, 35, 245) if i == count - 1 else (56, 142, 245, 245)
+                color = resolve_bar_color(label, raw_v, is_last=(i == count - 1))
                 d.rounded_rectangle([bx, by, bx + bar_w, area_bottom], radius=int(h * 0.011), fill=color)
-                d.text((bx, by - int(h * 0.050)), raw_v, fill=(255, 255, 255, 255), font=font_sm)
-                d.text((bx, area_bottom + int(h * 0.02)), label, fill=(235, 240, 248, 255), font=font_sm)
+                d.text((bx, by - int(h * 0.052)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
+                d.text((bx, area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 255), font=font_sm)
 
                 buf = BytesIO()
                 c.save(buf, format="PNG")
@@ -399,7 +437,6 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 layers.append({"png": buf.getvalue(), "start": t_start, "dir": "up", "cue": "pop"})
 
     return layers
-
 
 # ==============================================================================
 # 📝 【智能 SRT 字幕时间轴生成】
@@ -600,7 +637,7 @@ def render_full_video(
                 vid_inputs.extend(["-loop", "1", "-i", fg_path])
 
                 t0 = lyr["start"]
-                snap = 0.18
+                snap = CARD_ANIM_SPEED
                 if lyr.get("dir") == "right":
                     x_expr = f"if(lt(t-{t0:.2f},{snap}), -{int(w*0.045)}*pow(1-(t-{t0:.2f})/{snap},3), 0)"
                     y_expr = "0"
@@ -689,7 +726,7 @@ def render_full_video(
             esc_srt = srt_path.replace("\\", "/").replace(":", "\\:")
             esc_fdir = fonts_dir.replace("\\", "/").replace(":", "\\:")
             font_size = int(h * CAPTION_RATIO_LANDSCAPE) if w >= h else int(h * CAPTION_RATIO_PORTRAIT)
-            margin_v = int(h * 0.038)
+            margin_v = int(h * CAPTION_MARGIN_V_RATIO)
             font_clause = f"FontName={font_family}," if font_family else ""
             style_str = (
                 f"{font_clause}FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
@@ -707,8 +744,12 @@ def render_full_video(
             final_mp4 = current_mp4
 
         progress_bar.progress(1.0)
-        with open(final_mp4, "rb") as f:
-            return f.read()
+        persist_dir = os.path.join(tempfile.gettempdir(), "toonflow_exports")
+        os.makedirs(persist_dir, exist_ok=True)
+        out_disk_path = os.path.join(persist_dir, f"final_video_{int(time.time())}.mp4")
+        import shutil
+        shutil.copyfile(final_mp4, out_disk_path)
+        return out_disk_path
 
 
 # ==============================================================================
@@ -849,16 +890,22 @@ with c_set3:
     bgm_file = st.file_uploader("可选：上传全局背景轻音乐 (MP3/WAV)", type=["mp3", "wav", "m4a"])
     bgm_vol = st.slider("背景音乐 (BGM) 音量", min_value=0.0, max_value=0.5, value=DEFAULT_BGM_VOLUME, step=0.02)
 
-# 3. 一键合成成片，清空旧视频内存
+# 3. 一键合成成片
 st.markdown("---")
 if st.button("🚀 一键合成最终高清 MP4 视频成片", type="primary", use_container_width=True):
     prog = st.progress(0)
     stat = st.empty()
     try:
+        old_path = _store.get("final_rendered_mp4")
+        if isinstance(old_path, str) and os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except Exception:
+                pass
         _store["final_rendered_mp4"] = None
         gc.collect()
         bgm_data = bgm_file.read() if bgm_file else None
-        mp4_result = render_full_video(
+        mp4_path = render_full_video(
             scenes=ready_scenes,
             size=out_size,
             enable_ken_burns=enable_kb,
@@ -869,20 +916,23 @@ if st.button("🚀 一键合成最终高清 MP4 视频成片", type="primary", u
             progress_bar=prog,
             status_box=stat,
         )
-        _store["final_rendered_mp4"] = mp4_result
+        _store["final_rendered_mp4"] = mp4_path
         stat.success("🎉 1080p 高清视频成片渲染成功！可在下方直接预览播放或下载。")
     except Exception as e:
         st.error(f"合成失败：{e}")
 
-# 4. 成片预览与下载
-if _store.get("final_rendered_mp4"):
+# 4. 成片预览与下载（流式读取磁盘文件，20 分钟长视频不占 1GB 内存且刷新保留）
+saved_video = _store.get("final_rendered_mp4")
+if saved_video and (isinstance(saved_video, bytes) or os.path.exists(saved_video)):
     st.markdown("### 3. 成片预览与导出")
-    st.video(_store["final_rendered_mp4"])
-    st.download_button(
-        label="⬇️ 下载最终 1080p 高清 MP4 视频成片",
-        data=_store["final_rendered_mp4"],
-        file_name=f"Auto_Motion_1080p_{int(time.time())}.mp4",
-        mime="video/mp4",
-        type="primary",
-        use_container_width=True,
-    )
+    st.video(saved_video)
+    if isinstance(saved_video, str):
+        with open(saved_video, "rb") as _vf:
+            st.download_button(
+                label="⬇️ 下载最终 1080p 高清 MP4 视频成片",
+                data=_vf,
+                file_name=f"Auto_Motion_1080p_{int(time.time())}.mp4",
+                mime="video/mp4",
+                type="primary",
+                use_container_width=True,
+            )

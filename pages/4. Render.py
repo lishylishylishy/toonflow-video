@@ -728,7 +728,7 @@ def render_full_video(
                 sfx_path = os.path.join(tmpdir, f"sfx_{i}.audio")
                 with open(sfx_path, "wb") as f:
                     f.write(sc["sfx_bytes"])
-                audio_inputs.extend(["-stream_loop", "-1", "-i", sfx_path])
+                audio_inputs.extend(["-i", sfx_path])
                 filter_parts.append(
                     f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume={sfx_volume}[s{in_idx}]"
                 )

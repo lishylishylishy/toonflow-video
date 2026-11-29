@@ -1181,10 +1181,10 @@ try:
                                     st.image(zone_jpg, caption="红圈为特效生效区", use_container_width=True)
 
                                 mode_map = {
-                                    "steam": "🍵 真实茶烟/热气袅袅（无损原图）",
-                                    "glow": "🏮 烛火/灯笼暖光呼吸（无损原图）",
-                                    "dust": "✨ 电影感金色浮尘缓飘（无损原图）",
-                                    "gentle_wave": "🍃 极柔微风轻拂（限幅防扭曲）",
+                                    "steam": "🍵热气袅袅",
+                                    "glow": "🏮烛火暖光",
+                                    "dust": "✨金色浮尘",
+                                    "gentle_wave": "🍃极柔微风",
                                 }
                                 m_c3, m_c4 = st.columns([1.45, 1])
                                 with m_c3:
@@ -1198,7 +1198,7 @@ try:
                                     m_str = st.slider("特效强度", 1, 10, 6, key=f"mstr_{idx}")
 
                                 use_breathe = st.checkbox(
-                                    "🎥 叠加极缓微推拉运镜（全画幅电影感，无缝循环）",
+                                    "🎥叠加极缓微推拉运镜",
                                     value=True,
                                     key=f"mbreathe_{idx}",
                                 )

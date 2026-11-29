@@ -983,13 +983,41 @@ ready_scenes = []
 missing_visual = []
 missing_voice = []
 
+last_raw_bg = None
+last_px_video = None
+last_vis_preview = None
+
 for idx, row in enumerate(records):
     seq = str(row.get("序号", idx + 1)).strip()
-    has_vis = (idx in visual_cache) or (idx in px_video_cache) or (idx in bg_raw_cache)
+    bg_prompt = str(row.get("背景提示词", "")).strip()
+    has_own_media = (idx in visual_cache) or (idx in px_video_cache) or (idx in bg_raw_cache)
     has_voi = idx in voice_cache
 
-    if not has_vis:
+    if bg_prompt.lower() == "dark_grid":
+        # 明确指定深色网格底，重置继承状态且不报缺失警告
+        cur_raw_bg = None
+        cur_px_video = None
+        last_raw_bg = None
+        last_px_video = None
+        last_vis_preview = None
+    elif has_own_media:
+        # 当前镜有自己生成的图或视频，更新为最新可继承背景
+        cur_raw_bg = bg_raw_cache.get(idx)
+        cur_px_video = px_video_cache.get(idx)
+        last_raw_bg = cur_raw_bg
+        last_px_video = cur_px_video
+        if idx in visual_cache:
+            last_vis_preview = visual_cache[idx]
+    elif bg_prompt == "" and (last_raw_bg is not None or last_px_video is not None):
+        # 背景提示词留空：直接沿用上一镜的背景图或实拍视频
+        cur_raw_bg = last_raw_bg
+        cur_px_video = last_px_video
+    else:
+        # 填了提示词但尚未在第1页生成，或首镜就留空：暂用深色网格并记录提醒
+        cur_raw_bg = None
+        cur_px_video = None
         missing_visual.append(seq)
+
     if not has_voi:
         missing_voice.append(seq)
 
@@ -1006,6 +1034,8 @@ for idx, row in enumerate(records):
 
     if idx in visual_cache:
         vis_bytes = visual_cache[idx]
+    elif bg_prompt == "" and last_vis_preview is not None:
+        vis_bytes = last_vis_preview
     else:
         buf = BytesIO()
         Image.new("RGB", (1920, 1080), (15, 20, 28)).save(buf, format="JPEG")
@@ -1017,9 +1047,9 @@ for idx, row in enumerate(records):
         "seq": seq,
         "row": row,
         "duration": dur,
-        "raw_bg_bytes": bg_raw_cache.get(idx),
+        "raw_bg_bytes": cur_raw_bg,
         "visual_bytes": vis_bytes,
-        "px_video_bytes": px_video_cache.get(idx),
+        "px_video_bytes": cur_px_video,
         "voice_bytes": v_bytes,
         "sfx_bytes": sfx_item["bytes"] if sfx_item else None,
         "voice_text": str(row.get("配音文字", "")).strip(),

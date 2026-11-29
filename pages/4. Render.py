@@ -1047,8 +1047,6 @@ ready_scenes = []
 missing_visual = []
 missing_voice = []
 missing_sfx = []
-sfx_required_count = 0
-sfx_ready_count = 0
 
 last_raw_bg = None
 last_px_video = None
@@ -1157,10 +1155,10 @@ total_video_sec = sum(s["duration"] for s in ready_scenes)
 
 m1, m2, m3, m4, m5 = st.columns(5)
 m1.metric("总分镜数", f"{len(ready_scenes)} 镜")
-m2.metric("视觉画面就绪", f"{len(ready_scenes) - len(missing_visual)} / {len(ready_scenes)}")
-m3.metric("精确配音就绪", f"{len(ready_scenes) - len(missing_voice)} / {len(ready_scenes)}")
-m4.metric("环境音就绪", f"{sfx_ready_count} / {sfx_required_count}")
-m5.metric("成片预计总时长", f"{total_video_sec:.1f} 秒")
+m2.metric("画面", f"{len(ready_scenes) - len(missing_visual)} / {len(ready_scenes)}")
+m3.metric("配音", f"{len(ready_scenes) - len(missing_voice)} / {len(ready_scenes)}")
+m4.metric("环境音", f"{len(ready_scenes) - len(missing_sfx)} / {len(ready_scenes)}")
+m5.metric("成片时长", f"{total_video_sec:.1f} 秒")
 
 if missing_visual:
     st.warning(f"⚠️ 镜头 {', '.join(missing_visual)} 尚未在第一页生成专属画面（合成时将自动沿用上一镜背景）。")

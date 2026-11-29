@@ -760,6 +760,12 @@ def render_full_video(
                 "-map", "[aout]", "-t", f"{float(sc['duration']):.3f}",
                 mixed_audio_path,
             ])
+            run_ffmpeg([
+                "ffmpeg", "-y", *audio_inputs,
+                "-filter_complex", ";".join(filter_parts),
+                "-map", "[aout]", "-t", f"{float(sc['duration']):.3f}",
+                mixed_audio_path,
+            ])
             if len(mix_labels) > 1:
             filter_parts.append(
                 f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"

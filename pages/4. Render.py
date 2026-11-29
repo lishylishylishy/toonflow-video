@@ -761,14 +761,17 @@ def render_full_video(
                 mixed_audio_path,
             ])
             if len(mix_labels) > 1:
-                filter_parts.append(
-                    f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=2:normalize=0[aout]"
-                )
-                run_ffmpeg([
-                    "ffmpeg", "-y", *audio_inputs,
-                    "-filter_complex", ";".join(filter_parts),
-                    "-map", "[aout]", "-t", f"{dur:.3f}", mixed_audio_path,
-                ])
+            filter_parts.append(
+                f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+            )
+
+            mixed_audio_path = os.path.join(tmpdir, f"mixed_{i}.wav")
+            run_ffmpeg([
+                "ffmpeg", "-y", *audio_inputs,
+                "-filter_complex", ";".join(filter_parts),
+                "-map", "[aout]", "-t", f"{float(sc['duration']):.3f}",
+                mixed_audio_path,
+            ])
             else:
                 run_ffmpeg([
                     "ffmpeg", "-y", "-i", voice_path,
@@ -972,7 +975,6 @@ def render_full_video(
         return out_disk_path
 
 
-# ==============================================================================
 # 🖥️ 【UI 界面渲染】
 # ==============================================================================
 import hashlib
@@ -1039,10 +1041,33 @@ _default_buf = BytesIO()
 Image.new("RGB", (1920, 1080), (15, 20, 28)).save(_default_buf, format="JPEG")
 default_dark_vis_bytes = _default_buf.getvalue()
 
+def _is_valid_audio_bytes(b) -> bool:
+    if not isinstance(b, (bytes, bytearray)) or len(b) <= 100:
+        return False
+    if b[:4] == b"RIFF":
+        try:
+            with wave.open(BytesIO(b), "rb") as _wf:
+                return (_wf.getnframes() / float(_wf.getframerate() or 24000)) > 0.1
+        except Exception:
+            return False
+    return True
+
+# 建立「提示词 -> 音频字节」精准索引，避免增删行导致按 idx 错位
+sfx_by_prompt = {}
+for _src_dict in (_store.get("sfx_cache", {}), _store.get("sfx_final_cache", {}), sfx_cache, sfx_final_cache):
+    if isinstance(_src_dict, dict):
+        for _v in _src_dict.values():
+            if isinstance(_v, dict) and _is_valid_audio_bytes(_v.get("bytes")):
+                _p = str(_v.get("prompt", "")).strip()
+                if _p:
+                    sfx_by_prompt[_p] = _v["bytes"]
+
 ready_scenes = []
 missing_visual = []
 missing_voice = []
 missing_sfx = []
+sfx_required_count = 0
+sfx_ready_count = 0
 
 last_raw_bg = None
 last_px_video = None
@@ -1100,26 +1125,38 @@ for idx, row in enumerate(records):
         v_bytes = create_silent_wav(dur)
 
     sfx_prompt = str(row.get("背景音", "")).strip()
-    sfx_item = (
-        sfx_final_cache.get(idx)
-        or sfx_cache.get(idx)
-        or _store.get("sfx_final_cache", {}).get(idx)
-        or _store.get("sfx_cache", {}).get(idx)
-    )
-    has_sfx = isinstance(sfx_item, dict) and len(sfx_item.get("bytes") or b"") > 100
+    valid_sfx_bytes = None
 
     if sfx_prompt and sfx_prompt.lower() != "none":
+        sfx_required_count += 1
         disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
-        if has_sfx:
-            with open(disk_file, "wb") as _df:
-                _df.write(sfx_item["bytes"])
-        elif os.path.exists(disk_file) and os.path.getsize(disk_file) > 100:
-            with open(disk_file, "rb") as _df:
-                sfx_item = {"bytes": _df.read()}
-            _store.setdefault("sfx_cache", {})[idx] = sfx_item
-            has_sfx = True
 
-        if not has_sfx:
+        # 1. 优先按提示词精准匹配内存或磁盘缓存
+        cand_bytes = sfx_by_prompt.get(sfx_prompt)
+        if not cand_bytes and os.path.exists(disk_file):
+            with open(disk_file, "rb") as _df:
+                cand_bytes = _df.read()
+
+        # 2. 兜底按当前行号 idx 匹配（仅当该缓存未绑定其他冲突提示词时）
+        if not _is_valid_audio_bytes(cand_bytes):
+            idx_item = (
+                sfx_final_cache.get(idx)
+                or sfx_cache.get(idx)
+                or _store.get("sfx_final_cache", {}).get(idx)
+                or _store.get("sfx_cache", {}).get(idx)
+            )
+            if isinstance(idx_item, dict):
+                item_prompt = str(idx_item.get("prompt", "")).strip()
+                if not item_prompt or item_prompt == sfx_prompt:
+                    cand_bytes = idx_item.get("bytes")
+
+        if _is_valid_audio_bytes(cand_bytes):
+            valid_sfx_bytes = cand_bytes
+            sfx_ready_count += 1
+            with open(disk_file, "wb") as _df:
+                _df.write(valid_sfx_bytes)
+            _store.setdefault("sfx_cache", {})[idx] = {"bytes": valid_sfx_bytes, "prompt": sfx_prompt}
+        else:
             missing_sfx.append(seq)
 
     ready_scenes.append({
@@ -1131,7 +1168,7 @@ for idx, row in enumerate(records):
         "visual_bytes": cur_vis_preview if cur_vis_preview is not None else default_dark_vis_bytes,
         "px_video_bytes": cur_px_video,
         "voice_bytes": v_bytes,
-        "sfx_bytes": sfx_item["bytes"] if has_sfx else None,
+        "sfx_bytes": valid_sfx_bytes,
         "voice_text": str(row.get("配音文字", "")).strip(),
     })
 
@@ -1141,7 +1178,7 @@ m1, m2, m3, m4, m5 = st.columns(5)
 m1.metric("总分镜数", f"{len(ready_scenes)} 镜")
 m2.metric("视觉画面就绪", f"{len(ready_scenes) - len(missing_visual)} / {len(ready_scenes)}")
 m3.metric("精确配音就绪", f"{len(ready_scenes) - len(missing_voice)} / {len(ready_scenes)}")
-m4.metric("环境音就绪", f"{len(ready_scenes) - len(missing_sfx)} / {len(ready_scenes)}")
+m4.metric("环境音就绪", f"{sfx_ready_count} / {sfx_required_count}")
 m5.metric("成片预计总时长", f"{total_video_sec:.1f} 秒")
 
 if missing_visual:

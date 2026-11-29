@@ -1022,8 +1022,17 @@ _default_buf = BytesIO()
 Image.new("RGB", (1920, 1080), (15, 20, 28)).save(_default_buf, format="JPEG")
 default_dark_vis_bytes = _default_buf.getvalue()
 
+def _extract_audio_bytes(item) -> bytes | None:
+    if isinstance(item, (bytes, bytearray)):
+        return bytes(item)
+    if isinstance(item, dict):
+        b = item.get("bytes") or item.get("audio_bytes") or item.get("data")
+        if isinstance(b, (bytes, bytearray)):
+            return bytes(b)
+    return None
+
 def _is_valid_audio_bytes(b) -> bool:
-    if not isinstance(b, (bytes, bytearray)) or len(b) <= 100:
+    if not isinstance(b, (bytes, bytearray)) or len(b) <= 256:
         return False
     if b[:4] == b"RIFF":
         try:
@@ -1031,17 +1040,18 @@ def _is_valid_audio_bytes(b) -> bool:
                 return (_wf.getnframes() / float(_wf.getframerate() or 24000)) > 0.1
         except Exception:
             return False
-    return True
+    return len(b) > 512
 
-# 建立「提示词 -> 音频字节」精准索引，避免增删行导致按 idx 错位
+# 汇总第 3 页（. Atmos）所有可用音效缓存（兼容按提示词与按镜号索引）
 sfx_by_prompt = {}
 for _src_dict in (_store.get("sfx_cache", {}), _store.get("sfx_final_cache", {}), sfx_cache, sfx_final_cache):
     if isinstance(_src_dict, dict):
         for _v in _src_dict.values():
-            if isinstance(_v, dict) and _is_valid_audio_bytes(_v.get("bytes")):
+            _b = _extract_audio_bytes(_v)
+            if _is_valid_audio_bytes(_b) and isinstance(_v, dict):
                 _p = str(_v.get("prompt", "")).strip()
                 if _p:
-                    sfx_by_prompt[_p] = _v["bytes"]
+                    sfx_by_prompt[_p] = _b
 
 ready_scenes = []
 missing_visual = []
@@ -1066,7 +1076,6 @@ for idx, row in enumerate(records):
     has_voi = voi_dur > 0
 
     if bg_prompt.lower() == "dark_grid":
-        # 明确指定深色网格底：清空向上继承链
         cur_raw_bg = None
         cur_px_video = None
         cur_vis_preview = None
@@ -1074,7 +1083,6 @@ for idx, row in enumerate(records):
         last_px_video = None
         last_vis_preview = None
     elif has_own_media:
-        # 1. 有自己的背景图/视频：优先用自己的，并更新为最新向上继承源
         cur_raw_bg = own_raw
         cur_px_video = own_px
         cur_vis_preview = own_vis
@@ -1082,7 +1090,6 @@ for idx, row in enumerate(records):
         last_px_video = cur_px_video
         last_vis_preview = cur_vis_preview
     else:
-        # 2. 无论留空还是专属图缺失，均向上沿用最近一个有效背景（上一个没有就再抓上一个）
         cur_raw_bg = last_raw_bg
         cur_px_video = last_px_video
         cur_vis_preview = last_vis_preview
@@ -1103,38 +1110,42 @@ for idx, row in enumerate(records):
         dur = max(1.0, dur)
         v_bytes = create_silent_wav(dur)
 
+    # 逐镜核查第 3 页环境音（不跳过空白行，确保 9 镜全部检查）
     sfx_prompt = str(row.get("背景音", "")).strip()
     valid_sfx_bytes = None
+    cand_bytes = None
 
+    # 1. 优先按提示词精准匹配内存或磁盘备份
     if sfx_prompt and sfx_prompt.lower() != "none":
-        disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
-
-        # 1. 优先按提示词精准匹配内存或磁盘缓存
         cand_bytes = sfx_by_prompt.get(sfx_prompt)
-        if not cand_bytes and os.path.exists(disk_file):
+        disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
+        if not _is_valid_audio_bytes(cand_bytes) and os.path.exists(disk_file):
             with open(disk_file, "rb") as _df:
                 cand_bytes = _df.read()
 
-        # 2. 兜底按当前行号 idx 匹配（仅当该缓存未绑定其他冲突提示词时）
-        if not _is_valid_audio_bytes(cand_bytes):
-            idx_item = (
-                sfx_final_cache.get(idx)
-                or sfx_cache.get(idx)
-                or _store.get("sfx_final_cache", {}).get(idx)
-                or _store.get("sfx_cache", {}).get(idx)
-            )
-            if isinstance(idx_item, dict):
-                item_prompt = str(idx_item.get("prompt", "")).strip()
-                if not item_prompt or item_prompt == sfx_prompt:
-                    cand_bytes = idx_item.get("bytes")
+    # 2. 按分镜序号 idx 直接核查第 3 页缓存（兼容第 3 页手动修改声学提示词后的音频）
+    if not _is_valid_audio_bytes(cand_bytes):
+        idx_item = (
+            sfx_final_cache.get(idx)
+            or sfx_cache.get(idx)
+            or _store.get("sfx_final_cache", {}).get(idx)
+            or _store.get("sfx_cache", {}).get(idx)
+        )
+        idx_bytes = _extract_audio_bytes(idx_item)
+        if _is_valid_audio_bytes(idx_bytes):
+            item_prompt = str(idx_item.get("prompt", "")).strip() if isinstance(idx_item, dict) else ""
+            if not sfx_prompt or not item_prompt or item_prompt == sfx_prompt:
+                cand_bytes = idx_bytes
 
-        if _is_valid_audio_bytes(cand_bytes):
-            valid_sfx_bytes = cand_bytes
+    if _is_valid_audio_bytes(cand_bytes):
+        valid_sfx_bytes = cand_bytes
+        if sfx_prompt and sfx_prompt.lower() != "none":
+            disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
             with open(disk_file, "wb") as _df:
                 _df.write(valid_sfx_bytes)
-            _store.setdefault("sfx_cache", {})[idx] = {"bytes": valid_sfx_bytes, "prompt": sfx_prompt}
-        else:
-            missing_sfx.append(seq)
+        _store.setdefault("sfx_cache", {})[idx] = {"bytes": valid_sfx_bytes, "prompt": sfx_prompt}
+    else:
+        missing_sfx.append(seq)
 
     ready_scenes.append({
         "idx": idx,

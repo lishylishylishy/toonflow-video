@@ -177,8 +177,17 @@ def sync_sheet_and_retag_caches() -> list[dict]:
     return new_records
 
 _store = get_global_store()
+_CACHE_DICT_KEYS = (
+    "bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache",
+    "audio_cache", "voice_cache", "sfx_cache", "sfx_final_cache",
+)
 for _k, _v in _store.items():
-    if _k not in st.session_state:
+    if _k in _CACHE_DICT_KEYS:
+        _ss_val = st.session_state.get(_k)
+        if isinstance(_ss_val, dict) and _ss_val:
+            _v.update(_ss_val)
+        st.session_state[_k] = _v
+    elif _k not in st.session_state:
         st.session_state[_k] = _v
 
 
@@ -715,32 +724,34 @@ def render_full_video(
             mix_labels = ["[v]"]
             in_idx = 1
 
-            if sc.get("sfx_bytes") and sfx_volume > 0:
+            if sc.get("sfx_bytes") and len(sc["sfx_bytes"]) > 100 and sfx_volume > 0:
                 sfx_path = os.path.join(tmpdir, f"sfx_{i}.audio")
                 with open(sfx_path, "wb") as f:
                     f.write(sc["sfx_bytes"])
                 audio_inputs.extend(["-stream_loop", "-1", "-i", sfx_path])
                 filter_parts.append(
-                    f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
-            )
+                    f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume={sfx_volume}[s{in_idx}]"
+                )
                 mix_labels.append(f"[s{in_idx}]")
                 in_idx += 1
 
             for lyr in fg_layers:
-                if lyr.get("cue"):
+                cue_type = lyr.get("cue")
+                if cue_type in ("whoosh", "pop"):
                     cue_path = os.path.join(tmpdir, f"cue_{i}_{in_idx}.wav")
                     with open(cue_path, "wb") as f:
-                        f.write(pop_wav if lyr["cue"] == "pop" else whoosh_wav)
+                        f.write(whoosh_wav if cue_type == "whoosh" else pop_wav)
                     delay_ms = int(lyr["start"] * 1000)
                     audio_inputs.extend(["-i", cue_path])
                     filter_parts.append(
-                        f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
-                        f"adelay={delay_ms}|{delay_ms},volume=0.45[c{in_idx}]"
+                        f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,adelay={delay_ms}|{delay_ms},volume=0.45[c{in_idx}]"
                     )
                     mix_labels.append(f"[c{in_idx}]")
                     in_idx += 1
 
-            mixed_audio_path = os.path.join(tmpdir, f"audio_{i}.wav")
+            filter_parts.append(
+                f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+            )
             if len(mix_labels) > 1:
                 filter_parts.append(
                     f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=2:normalize=0[aout]"
@@ -956,6 +967,8 @@ def render_full_video(
 # ==============================================================================
 # 🖥️ 【UI 界面渲染】
 # ==============================================================================
+import hashlib
+
 col_title, col_sync = st.columns([4, 1])
 with col_title:
     st.title("🎞️ 全自动视频合成中心（成片渲染）")
@@ -976,6 +989,10 @@ if not records:
         records = sync_sheet_and_retag_caches()
     except Exception as e:
         st.error(f"未能加载分镜数据，请先在第一页解析草稿：{e}")
+
+if not records:
+    st.warning("当前暂无分镜数据，请先完成前面步骤。")
+    st.stop()
 
 bg_raw_cache = st.session_state.get("bg_raw_cache", {})
 visual_cache = st.session_state.get("visual_cache", {})
@@ -1004,12 +1021,15 @@ if not voice_cache and st.session_state.get("audio_cache"):
                 voice_cache[_i] = {"bytes": _sf.read(), "duration": seg_d}
             cursor += seg_d
 
-if not records:
-    st.warning("当前暂无分镜数据，请先完成前面步骤。")
-    st.stop()
-
 # 1. 素材就绪状态总览
 st.markdown("### 1. 全流程素材就绪检查")
+
+sfx_disk_dir = os.path.join(tempfile.gettempdir(), "auto_motion_sfx_disk")
+os.makedirs(sfx_disk_dir, exist_ok=True)
+
+_default_buf = BytesIO()
+Image.new("RGB", (1920, 1080), (15, 20, 28)).save(_default_buf, format="JPEG")
+default_dark_vis_bytes = _default_buf.getvalue()
 
 ready_scenes = []
 missing_visual = []
@@ -1023,7 +1043,11 @@ last_vis_preview = None
 for idx, row in enumerate(records):
     seq = str(row.get("序号", idx + 1)).strip()
     bg_prompt = str(row.get("背景提示词", "")).strip()
-    has_own_media = (idx in visual_cache) or (idx in px_video_cache) or (idx in bg_raw_cache)
+
+    own_raw = bg_raw_cache.get(idx)
+    own_px = px_video_cache.get(idx)
+    own_vis = visual_cache.get(idx)
+    has_own_media = bool(own_raw or own_px or own_vis)
 
     voi_item = voice_cache.get(idx)
     voi_dur = float(voi_item.get("duration", 0)) if isinstance(voi_item, dict) else 0.0
@@ -1039,9 +1063,9 @@ for idx, row in enumerate(records):
         last_vis_preview = None
     elif has_own_media:
         # 1. 有自己的背景图/视频：优先用自己的，并更新为最新向上继承源
-        cur_raw_bg = bg_raw_cache.get(idx)
-        cur_px_video = px_video_cache.get(idx)
-        cur_vis_preview = visual_cache.get(idx)
+        cur_raw_bg = own_raw
+        cur_px_video = own_px
+        cur_vis_preview = own_vis
         last_raw_bg = cur_raw_bg
         last_px_video = cur_px_video
         last_vis_preview = cur_vis_preview
@@ -1067,18 +1091,28 @@ for idx, row in enumerate(records):
         dur = max(1.0, dur)
         v_bytes = create_silent_wav(dur)
 
-    if cur_vis_preview is not None:
-        vis_bytes = cur_vis_preview
-    else:
-        buf = BytesIO()
-        Image.new("RGB", (1920, 1080), (15, 20, 28)).save(buf, format="JPEG")
-        vis_bytes = buf.getvalue()
-
     sfx_prompt = str(row.get("背景音", "")).strip()
-    sfx_item = sfx_final_cache.get(idx) or sfx_cache.get(idx)
-    has_sfx = isinstance(sfx_item, dict) and bool(sfx_item.get("bytes"))
-    if sfx_prompt and sfx_prompt.lower() != "none" and not has_sfx:
-        missing_sfx.append(seq)
+    sfx_item = (
+        sfx_final_cache.get(idx)
+        or sfx_cache.get(idx)
+        or _store.get("sfx_final_cache", {}).get(idx)
+        or _store.get("sfx_cache", {}).get(idx)
+    )
+    has_sfx = isinstance(sfx_item, dict) and len(sfx_item.get("bytes") or b"") > 100
+
+    if sfx_prompt and sfx_prompt.lower() != "none":
+        disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
+        if has_sfx:
+            with open(disk_file, "wb") as _df:
+                _df.write(sfx_item["bytes"])
+        elif os.path.exists(disk_file) and os.path.getsize(disk_file) > 100:
+            with open(disk_file, "rb") as _df:
+                sfx_item = {"bytes": _df.read()}
+            _store.setdefault("sfx_cache", {})[idx] = sfx_item
+            has_sfx = True
+
+        if not has_sfx:
+            missing_sfx.append(seq)
 
     ready_scenes.append({
         "idx": idx,
@@ -1086,7 +1120,7 @@ for idx, row in enumerate(records):
         "row": row,
         "duration": dur,
         "raw_bg_bytes": cur_raw_bg,
-        "visual_bytes": vis_bytes,
+        "visual_bytes": cur_vis_preview if cur_vis_preview is not None else default_dark_vis_bytes,
         "px_video_bytes": cur_px_video,
         "voice_bytes": v_bytes,
         "sfx_bytes": sfx_item["bytes"] if has_sfx else None,
@@ -1113,26 +1147,17 @@ if missing_sfx:
 st.markdown("---")
 st.markdown("### 2. 后期包装与混音参数")
 
+RES_OPTIONS = {
+    "16:9 横屏高清 (1920x1080)": (1920, 1080),
+    "9:16 竖屏高清 (1080x1920)": (1080, 1920),
+    "16:9 横屏快速预览 (1280x720)": (1280, 720),
+    "9:16 竖屏快速预览 (720x1280)": (720, 1280),
+}
+
 c_set1, c_set2, c_set3 = st.columns(3)
 with c_set1:
-    res_choice = st.selectbox(
-        "输出分辨率比例（推荐 1080p 发布）",
-        [
-            "16:9 横屏高清 (1920x1080)",
-            "9:16 竖屏高清 (1080x1920)",
-            "16:9 横屏快速预览 (1280x720)",
-            "9:16 竖屏快速预览 (720x1280)",
-        ],
-    )
-    if "1920x1080" in res_choice:
-        out_size = (1920, 1080)
-    elif "1080x1920" in res_choice:
-        out_size = (1080, 1920)
-    elif "1280x720" in res_choice:
-        out_size = (1280, 720)
-    else:
-        out_size = (720, 1280)
-
+    res_choice = st.selectbox("输出分辨率比例（推荐 1080p 发布）", list(RES_OPTIONS.keys()))
+    out_size = RES_OPTIONS[res_choice]
     enable_kb = st.checkbox("启用背景图微幅景深推进（前景文字卡片始终保持静止）", value=DEFAULT_KEN_BURNS)
 with c_set2:
     enable_sub = st.checkbox("自动切分并烧录中文字幕", value=True)

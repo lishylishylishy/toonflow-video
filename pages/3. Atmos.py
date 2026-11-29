@@ -180,96 +180,200 @@ def synthesize_builtin_ui_sfx(tag: str) -> bytes | None:
 
 
 # ==============================================================================
-# 🎛️ 【MMAudio 云端声学引擎（完整保留原功能，适合环境氛围与复杂音效）】
+# ⚡ 【全场景本地代码声学合成器（零 API 消耗 · 支持多声部混合叠加）】
 # ==============================================================================
-def get_mmaudio_client(hf_token: str) -> Client:
-    token = (hf_token or "").strip() or None
-    try:
-        return Client("hkchengrex/MMAudio", token=token)
-    except TypeError:
-        return Client("hkchengrex/MMAudio", hf_token=token)
+def synthesize_procedural_sfx(desc: str, dur: float = 3.0) -> bytes:
+    """
+    纯 Python 物理声学合成器（24kHz 16-bit WAV）：
+    支持 UI动效(whoosh/pop/ding)、古琴/古筝拨弦、远钟/风铃、金属/陶瓷轻击、微风/水流/雨声、纸张/衣料沙沙声。
+    若描述中包含多个意象（如“古筝拨弦与纸张展开声”），会自动混合多个声部。
+    """
+    text = str(desc).strip().lower()
+    sr = 24000
+    rng = random.Random(sum(ord(ch) for ch in text) + 42)
 
+    # UI 短动效优先按固定精准时长生成，其余环境/拟音按表格片段时长生成
+    if text in ("pop", "ding", "whoosh"):
+        real_dur = {"pop": 0.16, "ding": 0.68, "whoosh": 0.36}[text]
+    else:
+        real_dur = max(0.8, min(25.0, float(dur)))
 
-def call_mmaudio_api(client: Client, *args):
-    last_err = None
-    for attempt in range(3):
-        try:
-            res = client.predict(*args, api_name="/text_to_audio")
-            if isinstance(res, (tuple, list)):
-                for item in res:
-                    if isinstance(item, str) and os.path.exists(item):
-                        return item
-                    if isinstance(item, dict):
-                        p = item.get("path") or item.get("video") or item.get("audio")
-                        if p:
-                            return p
-                return str(res[0])
-            if isinstance(res, dict):
-                return res.get("path") or res.get("video") or res.get("audio") or str(res)
-            return res
-        except Exception as e:
-            last_err = e
-            if "quota" in str(e).lower():
-                raise RuntimeError(f"ZeroGPU 算力受限（请检查 Token 是否为 Read 类型）：{e}")
-            if attempt < 2:
-                time.sleep(3)
-    raise RuntimeError(f"MMAudio 接口调用失败: {last_err}")
+    total = int(sr * real_dur)
+    mix = [0.0] * total
+    matched_any = False
 
+    def add_wave(idx: int, sample: float):
+        if 0 <= idx < total:
+            mix[idx] += sample
 
-def translate_scene_sfx_with_gemini(
-    api_key: str, tasks: list[dict], sheet_prompt: str
-) -> dict[str, str]:
-    if not tasks or not api_key.strip():
-        return {t["id"]: t["sfx"] for t in tasks}
+    # 1. UI 动效：pop / ding / whoosh
+    if "pop" in text:
+        matched_any = True
+        n = min(total, int(sr * 0.16))
+        for i in range(n):
+            t = i / sr
+            env = math.exp(-t * 28.0) * min(1.0, t / 0.005)
+            freq = 320.0 + 780.0 * (t / 0.16)
+            add_wave(i, 0.78 * env * math.sin(2 * math.pi * freq * t))
 
-    # 为内置短标签提供默认英文声学映射兜底
-    builtin_en = {
-        "whoosh": "clean fast UI swoosh transition sound effect, crisp studio quality",
-        "pop": "crisp soft UI bubble pop notification sound effect",
-        "ding": "clear gentle bell ding highlight sound effect",
-    }
+    if "ding" in text:
+        matched_any = True
+        n = min(total, int(sr * 0.68))
+        for i in range(n):
+            t = i / sr
+            env = math.exp(-t * 5.0) * min(1.0, t / 0.008)
+            sig = 0.72 * math.sin(2 * math.pi * 880.0 * t) + 0.28 * math.sin(2 * math.pi * 1318.5 * t)
+            add_wave(i, 0.70 * env * sig)
 
-    if not sheet_prompt.strip():
-        return {t["id"]: builtin_en.get(t["sfx"].lower(), t["sfx"]) for t in tasks}
+    if "whoosh" in text:
+        matched_any = True
+        n = min(total, int(sr * 0.36))
+        prev = 0.0
+        for i in range(n):
+            t = i / sr
+            env = math.sin(math.pi * (t / 0.36)) ** 1.6
+            alpha = 0.04 + 0.16 * math.sin(math.pi * (t / 0.36))
+            prev += alpha * (rng.uniform(-1.0, 1.0) - prev)
+            add_wave(i, 0.85 * env * prev)
 
-    full_prompt = (
-        f"{sheet_prompt.strip()}\n\n"
-        f"分镜列表：{json.dumps(tasks, ensure_ascii=False)}"
-    )
-    try:
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-        resp = requests.post(
-            url,
-            headers={
-                "Content-Type": "application/json",
-                "x-goog-api-key": api_key.strip(),
-            },
-            json={"contents": [{"role": "user", "parts": [{"text": full_prompt}]}]},
-            timeout=45,
-        )
-        if resp.status_code != 200:
-            return {t["id"]: builtin_en.get(t["sfx"].lower(), t["sfx"]) for t in tasks}
-        raw_text = (
-            resp.json()
-            .get("candidates", [{}])[0]
-            .get("content", {})
-            .get("parts", [{}])[0]
-            .get("text", "")
-            .strip()
-        )
-        raw_text = re.sub(r"^```json\s*|\s*```$", "", raw_text, flags=re.MULTILINE).strip()
-        mapping = json.loads(raw_text)
-        return {
-            t["id"]: mapping.get(t["id"], builtin_en.get(t["sfx"].lower(), t["sfx"]))
-            for t in tasks
-        }
-    except Exception:
-        return {t["id"]: builtin_en.get(t["sfx"].lower(), t["sfx"]) for t in tasks}
+    # 2. 古筝 / 古琴 / 拨弦琴音（Karplus-Strong 拨弦物理建模 + 中国五声音阶）
+    if any(k in text for k in ("古筝", "古琴", "琴", "拨弦", "弦")):
+        matched_any = True
+        notes = [293.66, 329.63, 392.00, 440.00, 493.88, 587.33]  # D4 E4 G4 A4 B4 D5
+        pluck_times = [0.15]
+        if real_dur >= 2.2:
+            pluck_times.append(min(real_dur * 0.32, 1.15))
+        if real_dur >= 4.5:
+            pluck_times.append(min(real_dur * 0.62, 2.60))
+        if real_dur >= 8.0:
+            pluck_times.append(real_dur * 0.78)
 
+        for p_idx, start_t in enumerate(pluck_times):
+            freq = notes[(p_idx * 2 + len(text)) % len(notes)]
+            delay_len = max(16, int(sr / freq))
+            # 初始拨弦能量包（带柔和滤波的白噪声脉冲）
+            ring = [rng.uniform(-1.0, 1.0) * (1.0 - j / delay_len) for j in range(delay_len)]
+            start_i = int(start_t * sr)
+            note_len = min(total - start_i, int(sr * 2.8))
+            ptr = 0
+            for j in range(note_len):
+                cur = ring[ptr]
+                nxt = ring[(ptr + 1) % delay_len]
+                # 低通阻尼反馈模拟蚕丝弦余韵
+                ring[ptr] = 0.9935 * 0.5 * (cur + nxt)
+                ptr = (ptr + 1) % delay_len
+                env = min(1.0, j / (sr * 0.008)) * math.exp(-j / (sr * 1.35))
+                add_wave(start_i + j, 0.52 * env * cur)
 
-def safe_filename(text: str, max_len: int = 18) -> str:
-    cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", str(text).strip())
-    return cleaned[:max_len].strip("_") or "背景音"
+    # 3. 远钟 / 寺钟 / 风铃（多泛音拍频共振）
+    if any(k in text for k in ("钟", "远钟", "寺钟", "风铃")):
+        matched_any = True
+        is_chime = "风铃" in text
+        f0 = 660.0 if is_chime else 210.0
+        partials = [(1.0, 0.55, 1.8), (1.0035, 0.45, 1.9), (2.0, 0.25, 2.6), (2.42, 0.15, 3.4)]
+        strikes = [0.25] if real_dur < 7.5 else [0.25, real_dur * 0.55]
+        for st_t in strikes:
+            st_i = int(st_t * sr)
+            bell_len = min(total - st_i, int(sr * 4.8))
+            for j in range(bell_len):
+                t = j / sr
+                att = min(1.0, t / (0.005 if is_chime else 0.045))
+                sig = sum(amp * math.exp(-t * dec) * math.sin(2 * math.pi * f0 * mult * t) for mult, amp, dec in partials)
+                add_wave(st_i + j, 0.48 * att * sig)
+
+    # 4. 金属 / 鱼符 / 陶瓷 / 玉石轻击（高频非谐振金属泛音）
+    if any(k in text for k in ("金属", "鱼符", "碰撞", "陶瓷", "瓷", "玉", "清脆", "轻击")):
+        matched_any = True
+        is_ceramic = any(k in text for k in ("陶瓷", "瓷", "玉"))
+        freqs = [1920.0, 2890.0, 4210.0] if is_ceramic else [1180.0, 1745.0, 2560.0, 3690.0]
+        decay_rate = 16.0 if is_ceramic else 9.5
+        taps = [0.18, 0.36] if any(k in text for k in ("碰撞", "鱼符")) else [0.20]
+        if real_dur >= 6.0:
+            taps.append(real_dur * 0.58)
+        for tap_t in taps:
+            tap_i = int(tap_t * sr)
+            tap_len = min(total - tap_i, int(sr * 0.75))
+            for j in range(tap_len):
+                t = j / sr
+                env = min(1.0, t / 0.002) * math.exp(-t * decay_rate)
+                sig = sum((0.6 ** idx) * math.sin(2 * math.pi * fq * t) for idx, fq in enumerate(freqs))
+                add_wave(tap_i + j, 0.42 * env * sig)
+
+    # 5. 微风 / 水流 / 雨声（双极点动态低通滤波噪声 + 呼吸起伏包络）
+    if any(k in text for k in ("风", "微风", "水", "水流", "溪", "雨", "波浪")):
+        matched_any = True
+        is_water = any(k in text for k in ("水", "水流", "溪", "雨", "波浪"))
+        lp1, lp2 = 0.0, 0.0
+        for i in range(total):
+            t = i / sr
+            fade = min(1.0, t / 0.35) * min(1.0, (real_dur - t) / 0.45)
+            swell = 0.65 + 0.35 * math.sin(2 * math.pi * 0.22 * t)
+            white = rng.uniform(-1.0, 1.0)
+            if is_water:
+                alpha = 0.16 + 0.08 * math.sin(2 * math.pi * 1.7 * t)
+                lp1 += alpha * (white - lp1)
+                lp2 += 0.28 * (lp1 - lp2)
+                sample = (lp1 - lp2) * 1.45
+            else:
+                alpha = 0.035 + 0.025 * math.sin(2 * math.pi * 0.18 * t)
+                lp1 += alpha * (white - lp1)
+                lp2 += alpha * (lp1 - lp2)
+                sample = lp2 * 2.2
+            add_wave(i, 0.40 * fade * swell * sample)
+
+    # 6. 纸张 / 展开 / 衣料 / 沙沙声（高通颗粒噪声脉冲）
+    if any(k in text for k in ("纸", "展开", "翻页", "衣", "布", "摩擦", "沙沙")):
+        matched_any = True
+        bursts = [0.22]
+        if real_dur >= 2.5:
+            bursts.append(real_dur * 0.45)
+        if real_dur >= 5.5:
+            bursts.append(real_dur * 0.75)
+        lp = 0.0
+        for b_t in bursts:
+            b_i = int(b_t * sr)
+            b_len = min(total - b_i, int(sr * 0.55))
+            for j in range(b_len):
+                t = j / sr
+                white = rng.uniform(-1.0, 1.0)
+                lp += 0.32 * (white - lp)
+                hp = white - lp
+                flutter = 0.55 + 0.45 * math.sin(2 * math.pi * 19.0 * t + rng.uniform(-0.3, 0.3))
+                env = math.sin(math.pi * (j / max(1, b_len))) ** 1.3
+                add_wave(b_i + j, 0.38 * env * flutter * hp)
+
+    # 7. 未命中特定关键词时的温和氛围垫底兜底
+    if not matched_any:
+        lp = 0.0
+        for i in range(total):
+            t = i / sr
+            fade = min(1.0, t / 0.25) * min(1.0, (real_dur - t) / 0.35)
+            lp += 0.04 * (rng.uniform(-1.0, 1.0) - lp)
+            add_wave(i, 0.25 * fade * lp)
+
+    # 限幅归一化 + 首尾微淡入淡出防爆音
+    peak = max((abs(x) for x in mix), default=0.0)
+    scale = (0.86 / peak) if peak > 0.86 else 1.0
+    fade_in_n = min(total, int(sr * 0.015))
+    fade_out_n = min(total, int(sr * 0.06))
+
+    buf = BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        frames = bytearray()
+        for i, val in enumerate(mix):
+            env = 1.0
+            if i < fade_in_n:
+                env *= i / max(1, fade_in_n)
+            if i >= total - fade_out_n:
+                env *= (total - 1 - i) / max(1, fade_out_n)
+            pcm = int(32767 * max(-1.0, min(1.0, val * scale * env)))
+            frames.extend(struct.pack("<h", pcm))
+        wf.writeframes(bytes(frames))
+
+    return buf.getvalue()
 
 
 # ==============================================================================
@@ -296,8 +400,8 @@ with c_mode:
     sfx_engine = st.selectbox(
         "🔊 音效生成引擎",
         options=[
-            "⚡ 混合智能模式（whoosh/pop/ding 毫秒内置合成 · 其余走 MMAudio AI）",
-            "🎛️ 全量 MMAudio AI 模式（所有音效均通过 Hugging Face 生成）",
+            "⚡ 全本地代码声学合成（零额度消耗 · 毫秒出音 · 支持古琴/钟声/金属/微风/纸张/UI）",
+            "🎛️ 云端 MMAudio AI 模式（需 Hugging Face Token · 易受限额影响）",
         ],
     )
     use_builtin_fast = sfx_engine.startswith("⚡")
@@ -421,13 +525,13 @@ if df is not None and not df.empty:
             use_container_width=True,
             disabled=len(valid_rows) == 0,
         ):
-            # 分离需要调用 MMAudio 的任务
+# 分离需要调用 MMAudio 的任务（本地声学模式下全部本地生成，0 云端请求）
             mm_tasks = []
-            for raw_idx, row in valid_rows.iterrows():
-                seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
-                row_key = f"{raw_idx}_{seq}"
-                cn_desc = str(row["背景音"]).strip()
-                if not (use_builtin_fast and cn_desc.lower() in ("whoosh", "pop", "ding")):
+            if not use_builtin_fast:
+                for raw_idx, row in valid_rows.iterrows():
+                    seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
+                    row_key = f"{raw_idx}_{seq}"
+                    cn_desc = str(row["背景音"]).strip()
                     mm_tasks.append({
                         "id": row_key,
                         "scene": str(row.get("片段", "")).strip(),
@@ -458,16 +562,16 @@ if df is not None and not df.empty:
                     dur = 6.0
                 dur = max(1.0, min(20.0, dur))
 
-                # 优先判断是否走内置极速合成
-                builtin_wav = synthesize_builtin_ui_sfx(cn_desc) if use_builtin_fast else None
+# 本地代码声学合成
+                builtin_wav = synthesize_procedural_sfx(cn_desc, dur) if use_builtin_fast else None
                 if builtin_wav:
-                    fname = f"片段{seq}_动效_{safe_filename(cn_desc)}.wav"
+                    fname = f"片段{seq}_声学_{safe_filename(cn_desc)}.wav"
                     old_ver = st.session_state["sfx_cache"].get(row_key, {}).get("ver", 0)
                     item_data = {
                         "filename": fname,
                         "bytes": builtin_wav,
                         "cn_desc": cn_desc,
-                        "en_prompt": f"[内置清脆UI音效] {cn_desc}",
+                        "en_prompt": f"[本地物理声学合成] {cn_desc}",
                         "dur": dur,
                         "ver": old_ver + 1,
                     }
@@ -579,19 +683,15 @@ if df is not None and not df.empty:
                                     if cached
                                     else ""
                                 )
-                                builtin_wav = (
-                                    synthesize_builtin_ui_sfx(cn_desc)
-                                    if (use_builtin_fast and not edited_en.startswith("[内置") and edited_en == "")
-                                    else None
-                                )
+                                builtin_wav = synthesize_procedural_sfx(cn_desc, dur) if use_builtin_fast else None
                                 if builtin_wav:
-                                    fname = f"片段{seq}_动效_{safe_filename(cn_desc)}.wav"
+                                    fname = f"片段{seq}_声学_{safe_filename(cn_desc)}.wav"
                                     old_ver = cached.get("ver", 0) if cached else 0
                                     item_data = {
                                         "filename": fname,
                                         "bytes": builtin_wav,
                                         "cn_desc": cn_desc,
-                                        "en_prompt": f"[内置清脆UI音效] {cn_desc}",
+                                        "en_prompt": f"[本地物理声学合成] {cn_desc}",
                                         "dur": dur,
                                         "ver": old_ver + 1,
                                     }

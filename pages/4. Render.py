@@ -419,6 +419,10 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 layers.append({"png": cbuf.getvalue(), "start": 0.05, "dir": "up", "cue": None, "role": "character"})
                 break
 
+    # 1B. 独立图层：主标题 + 副标题
+    base_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    b_draw = ImageDraw.Draw(base_canvas)
+
     title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
         font_lg = get_chinese_font(int(h * TITLE_FONT_RATIO), is_title=True)

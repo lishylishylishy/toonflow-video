@@ -50,9 +50,11 @@ CAPTION_RATIO_LANDSCAPE = 0.024                 # 16:9 横屏字幕字号比例�
 CAPTION_RATIO_PORTRAIT = 0.015                  # 9:16 竖屏字幕字号比例
 CAPTION_MARGIN_V_RATIO = 0.012                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
 
-# 6. 卡片动效速度与出场节奏
-CARD_ANIM_SPEED = 0.18                          # 单张卡片滑入动画耗时（秒，改大变慢、改小变快）
-CARD_TIMELINE_SPAN = 0.72                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.72 = 前72%时间平均分配）
+# 6. 卡片动效速度与出场节奏（Q弹放大 + 微晃）
+CARD_ANIM_SPEED = 0.55                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
+CARD_BOUNCE_AMP = 0.30                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
+CARD_BREATH_PX = 3.5                            # 卡片定住后的上下微幅呼吸浮动像素（0=完全静止，3.5=柔和呼吸感）
+CARD_TIMELINE_SPAN = 0.68                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.68 = 前68%时间平均分配）
 
 # 7. 默认混音与运镜参数
 DEFAULT_VOICE_GAIN = 1.35                       # 人声配音音量增益倍数
@@ -198,15 +200,15 @@ def resolve_bar_color(label: str, raw_v: str, is_last: bool) -> tuple[int, int, 
         return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), 245)
 
     color_keywords = [
-        (("紫",), (147, 51, 234, 245)),
-        (("朱", "赤", "绯", "红"), (220, 38, 38, 245)),
-        (("绿", "翠", "碧"), (22, 163, 74, 245)),
-        (("青",), (13, 148, 136, 245)),
-        (("蓝", "靛"), (37, 99, 235, 245)),
-        (("黄", "金"), (234, 179, 8, 245)),
-        (("橙", "橘"), (245, 166, 35, 245)),
-        (("黑", "玄", "墨"), (51, 65, 85, 245)),
-        (("白", "素", "银"), (226, 232, 240, 245)),
+        (("紫",), (142, 92, 186, 245)),             # 温润绛紫（不发荧光）
+        (("朱", "赤", "绯", "红"), (196, 76, 72, 245)),  # 沉稳朱砂红
+        (("绿", "翠", "碧"), (62, 148, 102, 245)),   # 柔和松柏绿
+        (("青",), (58, 138, 142, 245)),             # 内敛天青色
+        (("蓝", "靛"), (72, 118, 188, 245)),        # 商务群青蓝
+        (("黄", "金"), (212, 168, 68, 245)),         # 哑光琥珀金（不刺眼）
+        (("橙", "橘"), (214, 126, 62, 245)),         # 暖调赭石橙
+        (("黑", "玄", "墨"), (64, 74, 90, 245)),     # 玄墨深灰（深底可见轮廓）
+        (("白", "素", "银"), (214, 220, 228, 245)),  # 柔和月白色（不惨白）
     ]
     for keys, rgba in color_keywords:
         if any(k in combined for k in keys):
@@ -637,18 +639,42 @@ def render_full_video(
                 vid_inputs.extend(["-loop", "1", "-i", fg_path])
 
                 t0 = lyr["start"]
-                snap = CARD_ANIM_SPEED
-                if lyr.get("dir") == "right":
-                    x_expr = f"if(lt(t-{t0:.2f},{snap}), -{int(w*0.045)}*pow(1-(t-{t0:.2f})/{snap},3), 0)"
-                    y_expr = "0"
-                else:
-                    x_expr = "0"
-                    y_expr = f"if(lt(t-{t0:.2f},{snap}), {int(h*0.065)}*pow(1-(t-{t0:.2f})/{snap},3), 0)"
+                snap = max(0.20, CARD_ANIM_SPEED)
+                dt = f"(t-{t0:.2f})"
+                p = f"({dt}/{snap:.3f})"
+
+                # 自动计算卡片中心坐标，确保原地弹性放大不偏移；贴底人物立绘锁定底部不露缝
+                with Image.open(BytesIO(lyr["png"])) as _lim:
+                    bbox = _lim.getbbox()
+                cx = (bbox[0] + bbox[2]) / 2.0 if bbox else (w / 2.0)
+                cy = (bbox[1] + bbox[3]) / 2.0 if bbox else (h / 2.0)
+                touches_bottom = bool(bbox and bbox[3] >= h - 4)
+                breath_px = 0.0 if touches_bottom else CARD_BREATH_PX
 
                 next_pad = f"bg{v_in_idx}"
-                vf_chains.append(
-                    f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
-                )
+                if lyr.get("dir") == "right":
+                    x_expr = f"if(lt({dt},{snap:.3f}),-{int(w*0.045)}*pow(1-{p},3),0)"
+                    y_expr = "0"
+                    vf_chains.append(
+                        f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                    )
+                else:
+                    amp = CARD_BOUNCE_AMP
+                    s_expr = f"if(lt({dt},{snap:.3f}),1-{amp:.2f}*exp(-6.5*{p})*cos(13.5*{p}),1)"
+                    dx_wobble = f"{int(w*0.015*(amp/0.32))}*exp(-6.0*{p})*sin(16.0*{p})"
+                    dy_bounce = f"{int(h*0.055)}*exp(-6.0*{p})*cos(11.0*{p})"
+                    dy_breath = f"{breath_px:.1f}*sin((t-{t0+snap:.2f})*2.5)"
+
+                    x_expr = f"{cx:.1f}*(1-({s_expr}))+if(lt({dt},{snap:.3f}),{dx_wobble},0)"
+                    y_expr = f"{cy:.1f}*(1-({s_expr}))+if(lt({dt},{snap:.3f}),{dy_bounce},{dy_breath})"
+
+                    scaled_pad = f"fgs{v_in_idx}"
+                    vf_chains.append(
+                        f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({s_expr})/2)*2)':h='max(16,trunc(ih*({s_expr})/2)*2)':eval=frame[{scaled_pad}]"
+                    )
+                    vf_chains.append(
+                        f"[{prev_pad}][{scaled_pad}]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                    )
                 prev_pad = next_pad
                 v_in_idx += 1
 

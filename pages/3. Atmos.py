@@ -374,7 +374,9 @@ def synthesize_procedural_sfx(desc: str, dur: float = 3.0) -> bytes:
         wf.writeframes(bytes(frames))
 
     return buf.getvalue()
-
+def safe_filename(text: str, max_len: int = 18) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|\s]+', "_", str(text).strip())
+    return cleaned[:max_len].strip("_") or "背景音"
 
 # ==============================================================================
 # 🖥️ 【UI 界面渲染】

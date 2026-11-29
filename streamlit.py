@@ -1,38 +1,8 @@
+from io import BytesIO
 import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFilter
-try:
-    def _patch_drawable_canvas_bg():
-    import streamlit.elements.image as st_image
-    if getattr(st_image, "_canvas_bg_patched", False):
-        return
 
-    def _compat_image_to_url(image, width=-1, clamp=True, channels="RGB", output_format="PNG", image_id=""):
-        try:
-            from streamlit.elements.lib.image_utils import image_to_url as _fn
-            from streamlit.elements.lib.layout_utils import LayoutConfig
-            w_val = width if isinstance(width, int) and width > 0 else "content"
-            return _fn(image, LayoutConfig(width=w_val), clamp, channels, output_format, image_id)
-        except Exception:
-            pass
-        try:
-            from streamlit.elements.lib.image_utils import image_to_url as _fn
-            return _fn(image, width, clamp, channels, output_format, image_id)
-        except Exception:
-            pass
-        from io import BytesIO
-        from PIL import Image
-        from streamlit.runtime import get_instance
-        buf = BytesIO()
-        if isinstance(image, Image.Image):
-            image.save(buf, format="PNG")
-            raw = buf.getvalue()
-        else:
-            raw = image
-        return get_instance().media_file_mgr.add(raw, "image/png", str(image_id or "canvas_bg"))
-
-    st_image.image_to_url = _compat_image_to_url
-    st_image._canvas_bg_patched = True
 
 def _patch_canvas_bg():
     import streamlit.elements.image as st_image
@@ -62,6 +32,7 @@ def _patch_canvas_bg():
 
     st_image.image_to_url = _compat_image_to_url
     st_image._canvas_bg_patched = True
+
 
 try:
     _patch_canvas_bg()

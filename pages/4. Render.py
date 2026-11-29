@@ -1,4 +1,5 @@
 from io import BytesIO
+import gc
 import json
 import math
 import os
@@ -618,16 +619,18 @@ def render_full_video(
             vid_inputs.extend(["-i", mixed_audio_path])
             audio_map_idx = v_in_idx
 
-            # 使用 CRF 17 母带级高画质编码，避免后续加字幕二次压缩劣化
+# 使用 CRF 17 视觉无损高画质 + 限制 2 线程防爆 1GB 内存
             run_ffmpeg([
                 "ffmpeg", "-y", *vid_inputs,
                 "-filter_complex", ";".join(vf_chains),
                 "-map", "[vout]", "-map", f"{audio_map_idx}:a",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "17",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-threads", "2",
                 "-c:a", "aac", "-b:a", "192k",
                 "-t", f"{dur:.3f}",
                 clip_out,
             ])
+            del fg_layers
+            gc.collect()
 
             clip_paths.append(clip_out)
             progress_bar.progress((i + 1) / (len(scenes) + 1))
@@ -692,12 +695,13 @@ def render_full_video(
                 f"{font_clause}FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
                 f"BackColour=&H66000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin_v}"
             )
+# 2. 字幕烧录处（CRF 18 视觉无损 + 限制 2 线程）
             run_ffmpeg([
-                "ffmpeg", "-y", "-i", current_mp4,
-                "-vf", f"subtitles='{esc_srt}':fontsdir='{esc_fdir}':force_style='{style_str}'",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "18",
-                "-movflags", "+faststart",
-                "-c:a", "copy", final_mp4,
+               "ffmpeg", "-y", "-i", current_mp4,
+               "-vf", f"subtitles='{esc_srt}':fontsdir='{esc_fdir}':force_style='{style_str}'",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
+               "-movflags", "+faststart",
+               "-c:a", "copy", final_mp4,
             ])
         else:
             final_mp4 = current_mp4
@@ -845,12 +849,14 @@ with c_set3:
     bgm_file = st.file_uploader("可选：上传全局背景轻音乐 (MP3/WAV)", type=["mp3", "wav", "m4a"])
     bgm_vol = st.slider("背景音乐 (BGM) 音量", min_value=0.0, max_value=0.5, value=DEFAULT_BGM_VOLUME, step=0.02)
 
-# 3. 一键合成成片
+# 3. 一键合成成片，清空旧视频内存
 st.markdown("---")
 if st.button("🚀 一键合成最终高清 MP4 视频成片", type="primary", use_container_width=True):
     prog = st.progress(0)
     stat = st.empty()
     try:
+        _store["final_rendered_mp4"] = None
+        gc.collect()
         bgm_data = bgm_file.read() if bgm_file else None
         mp4_result = render_full_video(
             scenes=ready_scenes,

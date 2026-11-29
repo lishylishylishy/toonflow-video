@@ -399,27 +399,46 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
     area_right = int(w * (1.0 - CHAR_SAFE_AREA_RATIO)) if char_pos == "right" else int(w * 0.92)
     area_w = area_right - area_left
 
-    # 1A. 独立图层：顶层人物立绘（尺寸、水平边距、垂直偏移全可控）
+# 1A. 独立图层：顶层人物立绘（支持静态 PNG/WebP 与动态 GIF）
     char_spec = str(row.get("出场人物", "")).strip()
     if char_spec and "-" in char_spec and char_pos in ("left", "right"):
         c_name, c_expr = char_spec.split("-", 1)
-        for ext in (".png", ".webp"):
+        for ext in (".gif", ".png", ".webp"):
             c_file = os.path.join(CHARACTER_DIR, c_name.strip(), f"{c_expr.strip()}{ext}")
             if os.path.exists(c_file):
-                char_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                char_img = Image.open(c_file).convert("RGBA")
-                target_h = max(32, int(h * char_h_ratio))
-                target_w = max(32, int(char_img.width * (target_h / char_img.height)))
-                char_img = char_img.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
-                cx = int(w * char_x_ratio) if char_pos == "left" else (w - target_w - int(w * char_x_ratio))
-                cy_pos = h - target_h + int(h * CHAR_OFFSET_Y_RATIO)
-                char_canvas.paste(char_img, (cx, cy_pos), char_img)
-                cbuf = BytesIO()
-                char_canvas.save(cbuf, format="PNG")
-                layers.append({"png": cbuf.getvalue(), "start": 0.05, "dir": "up", "cue": None, "role": "character"})
+                if ext == ".gif":
+                    with Image.open(c_file) as _gim:
+                        orig_w, orig_h = _gim.size
+                    target_h = max(32, int(h * char_h_ratio))
+                    target_w = max(32, int(orig_w * (target_h / orig_h)))
+                    # 偶数尺寸对齐，防止 FFmpeg 缩放报错
+                    target_w = (target_w // 2) * 2
+                    target_h = (target_h // 2) * 2
+                    cx = int(w * char_x_ratio) if char_pos == "left" else (w - target_w - int(w * char_x_ratio))
+                    cy_pos = h - target_h + int(h * CHAR_OFFSET_Y_RATIO)
+                    layers.append({
+                        "gif_path": c_file,
+                        "gif_box": (cx, cy_pos, target_w, target_h),
+                        "start": 0.05,
+                        "dir": "up",
+                        "cue": None,
+                        "role": "character",
+                    })
+                else:
+                    char_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                    char_img = Image.open(c_file).convert("RGBA")
+                    target_h = max(32, int(h * char_h_ratio))
+                    target_w = max(32, int(char_img.width * (target_h / char_img.height)))
+                    char_img = char_img.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
+                    cx = int(w * char_x_ratio) if char_pos == "left" else (w - target_w - int(w * char_x_ratio))
+                    cy_pos = h - target_h + int(h * CHAR_OFFSET_Y_RATIO)
+                    char_canvas.paste(char_img, (cx, cy_pos), char_img)
+                    cbuf = BytesIO()
+                    char_canvas.save(cbuf, format="PNG")
+                    layers.append({"png": cbuf.getvalue(), "start": 0.05, "dir": "up", "cue": None, "role": "character"})
                 break
 
-    # 1B. 独立图层：主标题 + 副标题
+    # 1B. 独立图层：主标题 + 副标题（位置固定，不受出场人物影响）
     base_canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     b_draw = ImageDraw.Draw(base_canvas)
 
@@ -467,7 +486,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             else:
                 b_draw.text((tx, ty + int(h * 0.088)), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
 
-        if title_raw or (char_spec and char_pos in ("left", "right")):
+        if title_raw:
             buf = BytesIO()
             base_canvas.save(buf, format="PNG")
             layers.append({"png": buf.getvalue(), "start": 0.05, "dir": "up", "cue": "pop", "role": "title"})
@@ -857,41 +876,47 @@ def render_full_video(
             prev_pad = "bg0"
             v_in_idx = 1
             for l_idx, lyr in enumerate(fg_layers):
-                fg_path = os.path.join(tmpdir, f"fg_{i}_{l_idx}.png")
-                with open(fg_path, "wb") as f:
-                    f.write(lyr["png"])
-                vid_inputs.extend(["-loop", "1", "-i", fg_path])
-
                 t0 = lyr["start"]
                 snap = max(0.20, CARD_ANIM_SPEED)
                 dt = f"(t-{t0:.2f})"
                 p = f"({dt}/{snap:.3f})"
 
-                # 自动计算卡片中心坐标，确保原地弹性放大不偏移；贴底人物立绘锁定底部不露缝
-                with Image.open(BytesIO(lyr["png"])) as _lim:
-                    bbox = _lim.getbbox()
-                cx = (bbox[0] + bbox[2]) / 2.0 if bbox else (w / 2.0)
-                cy = (bbox[1] + bbox[3]) / 2.0 if bbox else (h / 2.0)
-                touches_bottom = bool(bbox and bbox[3] >= h - 4)
-                anchor_y = bbox[3] if bbox else h
-                breath_px = 0.0 if touches_bottom else CARD_BREATH_PX
+                is_gif = bool(lyr.get("gif_path"))
+                if is_gif:
+                    # 动态 GIF：使用 -ignore_loop 0 循环播放原动图帧，避免占用全屏透明画布内存
+                    vid_inputs.extend(["-ignore_loop", "0", "-i", lyr["gif_path"]])
+                    gx, gy, gw, gh = lyr["gif_box"]
+                    cx = gx + gw / 2.0
+                    cy = gy + gh / 2.0
+                    anchor_y = gy + gh
+                    breath_px = 0.0
+                else:
+                    fg_path = os.path.join(tmpdir, f"fg_{i}_{l_idx}.png")
+                    with open(fg_path, "wb") as f:
+                        f.write(lyr["png"])
+                    vid_inputs.extend(["-loop", "1", "-i", fg_path])
+
+                    with Image.open(BytesIO(lyr["png"])) as _lim:
+                        bbox = _lim.getbbox()
+                    cx = (bbox[0] + bbox[2]) / 2.0 if bbox else (w / 2.0)
+                    cy = (bbox[1] + bbox[3]) / 2.0 if bbox else (h / 2.0)
+                    touches_bottom = bool(bbox and bbox[3] >= h - 4)
+                    anchor_y = bbox[3] if bbox else h
+                    breath_px = 0.0 if touches_bottom else CARD_BREATH_PX
 
                 next_pad = f"bg{v_in_idx}"
                 if lyr.get("role") == "title":
-                    # 主副标题：干脆上浮出现后彻底静止，清晰不晃眼
                     t_snap = 0.22
                     y_expr = f"if(between({dt},0,{t_snap:.2f}),{int(h*0.04)}*pow(1-({dt}/{t_snap:.2f}),3),0)"
                     vf_chains.append(
                         f"[{prev_pad}][{v_in_idx}:v]overlay=x='0':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
                 elif lyr.get("dir") == "right":
-                    # 时间轴横线与坐标轴：从左向右平滑展开
                     x_expr = f"if(between({dt},0,{snap:.3f}),-{int(w*0.045)}*pow(1-{p},3),0)"
                     vf_chains.append(
                         f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='0':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
                 elif lyr.get("role") == "character":
-                    # 顶层人物立绘：独立参数控制，底部锚定 anchor_y，纵向拉伸+横向挤压回弹+微晃
                     c_snap = max(0.20, float(globals().get("CHAR_ANIM_SPEED", 0.55)))
                     c_dt = f"(t-{t0:.2f})"
                     c_p = f"({c_dt}/{c_snap:.3f})"
@@ -903,18 +928,26 @@ def render_full_video(
                     c_sy = f"if(between({c_dt},0,{c_snap:.3f}),{c_base_s}-{c_stretch},1)"
                     c_wobble = f"{int(w*0.012*(c_amp/0.25))}*exp(-5.0*{c_p})*sin(13.0*{c_p})"
 
-                    x_expr = f"{cx:.1f}*(1-({c_sx}))+if(between({c_dt},0,{c_snap:.3f}),{c_wobble},0)"
-                    y_expr = f"{anchor_y}*(1-({c_sy}))"
-
                     scaled_pad = f"fgs{v_in_idx}"
+                    if is_gif:
+                        # GIF 按目标宽高 gw, gh 进行等比缩放 + 弹性形变，并锚定在 (gx, anchor_y)
+                        x_expr = f"{gx}+({gw}/2.0)*(1-({c_sx}))+if(between({c_dt},0,{c_snap:.3f}),{c_wobble},0)"
+                        y_expr = f"{anchor_y}-{gh}*({c_sy})"
+                        vf_chains.append(
+                            f"[{v_in_idx}:v]fps={fps},format=rgba,"
+                            f"scale=w='max(16,trunc({gw}*({c_sx})/2)*2)':h='max(16,trunc({gh}*({c_sy})/2)*2)':eval=frame[{scaled_pad}]"
+                        )
+                    else:
+                        x_expr = f"{cx:.1f}*(1-({c_sx}))+if(between({c_dt},0,{c_snap:.3f}),{c_wobble},0)"
+                        y_expr = f"{anchor_y}*(1-({c_sy}))"
+                        vf_chains.append(
+                            f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({c_sx})/2)*2)':h='max(16,trunc(ih*({c_sy})/2)*2)':eval=frame[{scaled_pad}]"
+                        )
+
                     vf_chains.append(
-                        f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({c_sx})/2)*2)':h='max(16,trunc(ih*({c_sy})/2)*2)':eval=frame[{scaled_pad}]"
-                    )
-                    vf_chains.append(
-                        f"[{prev_pad}][{scaled_pad}]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                        f"[{prev_pad}][{scaled_pad}]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})':shortest=1[{next_pad}]"
                     )
                 else:
-                    # 卡片、气泡、时间轴节点、柱状图：果冻拉伸变形放大 + 调皮晃悠，随后彻底钉住
                     amp = CARD_BOUNCE_AMP
                     base_s = f"(1-0.55*exp(-5.8*{p})*cos(10.5*{p}))"
                     stretch = f"({amp * 0.72:.3f}*exp(-5.0*{p})*sin(14.5*{p}))"

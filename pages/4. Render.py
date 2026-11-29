@@ -51,10 +51,10 @@ CAPTION_RATIO_PORTRAIT = 0.015                  # 9:16 竖屏字幕字号比例
 CAPTION_MARGIN_V_RATIO = 0.012                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
 
 # 6. 卡片动效速度与出场节奏（Q弹放大 + 微晃）
-CARD_ANIM_SPEED = 0.55                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
-CARD_BOUNCE_AMP = 0.30                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
+CARD_ANIM_SPEED = 0.60                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
+CARD_BOUNCE_AMP = 0.40                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
 CARD_BREATH_PX = 0.0                            # 卡片定住后的上下微幅呼吸浮动像素（0=完全静止，3.5=柔和呼吸感）
-CARD_TIMELINE_SPAN = 0.68                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.68 = 前68%时间平均分配）
+CARD_TIMELINE_SPAN = 0.65                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.65 = 前65%时间平均分配）
 
 # 7. 默认混音与运镜参数
 DEFAULT_VOICE_GAIN = 1.35                       # 人声配音音量增益倍数
@@ -380,7 +380,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 d = ImageDraw.Draw(c)
                 cx1 = area_left + i * (card_w + gap)
                 cx2 = cx1 + card_w
-                accent = (*COLOR_THEME_ACCENT, 245) if i == count - 1 else (*COLOR_THEME_PRIMARY, 245)
+                accent = (*COLOR_THEME_PRIMARY, 245)
                 d.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=int(h * 0.022), fill=(15, 20, 30, 220), outline=accent, width=max(3, int(h * 0.004)))
                 d.rounded_rectangle([cx1, card_top, cx2, card_top + header_h], radius=int(h * 0.022), fill=accent)
                 d.text((cx1 + int(w * 0.014), card_top + int(header_h * 0.24)), c_title.strip(), fill=COLOR_TITLE_MAIN, font=font_sm)

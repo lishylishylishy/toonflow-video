@@ -1028,7 +1028,7 @@ for idx, row in enumerate(records):
     has_voi = voi_dur > 0
 
     if bg_prompt.lower() == "dark_grid":
-        # 明确指定深色网格底，清空向上继承链
+        # 明确指定深色网格底：清空向上继承链
         cur_raw_bg = None
         cur_px_video = None
         cur_vis_preview = None
@@ -1036,27 +1036,68 @@ for idx, row in enumerate(records):
         last_px_video = None
         last_vis_preview = None
     elif has_own_media:
-        # 1. 有自己的背景图/视频：直接用自己的，并记为最新的向上继承源
+        # 1. 有自己的背景图/视频：优先用自己的，并更新为最新向上继承源
         cur_raw_bg = bg_raw_cache.get(idx)
         cur_px_video = px_video_cache.get(idx)
         cur_vis_preview = visual_cache.get(idx)
         last_raw_bg = cur_raw_bg
         last_px_video = cur_px_video
         last_vis_preview = cur_vis_preview
-    elif bg_prompt == "":
-        # 2. 没有自己的背景（留空）：直接往上抓最近一个有背景的片段（上一个没有就再上一个）
+    else:
+        # 2. 无论留空还是专属图缺失，均向上沿用最近一个有效背景（上一个没有就再抓上一个）
         cur_raw_bg = last_raw_bg
         cur_px_video = last_px_video
         cur_vis_preview = last_vis_preview
-    else:
-        # 填了新提示词但第 1 页尚未生图：提示缺失并暂用深色网格
-        cur_raw_bg = None
-        cur_px_video = None
-        cur_vis_preview = None
-        missing_visual.append(seq)
+        if bg_prompt != "":
+            missing_visual.append(seq)
 
-    if not has_voi:
+    if str(row.get("配音文字", "")).strip() and not has_voi:
         missing_voice.append(seq)
+
+    if has_voi:
+        dur = voi_dur
+        v_bytes = voi_item["bytes"]
+    else:
+        try:
+            dur = float(row.get("片段时长", 5.0))
+        except (ValueError, TypeError):
+            dur = 5.0
+        dur = max(1.0, dur)
+        v_bytes = create_silent_wav(dur)
+
+    if cur_vis_preview is not None:
+        vis_bytes = cur_vis_preview
+    else:
+        buf = BytesIO()
+        Image.new("RGB", (1920, 1080), (15, 20, 28)).save(buf, format="JPEG")
+        vis_bytes = buf.getvalue()
+
+    sfx_item = sfx_final_cache.get(idx)
+    ready_scenes.append({
+        "idx": idx,
+        "seq": seq,
+        "row": row,
+        "duration": dur,
+        "raw_bg_bytes": cur_raw_bg,
+        "visual_bytes": vis_bytes,
+        "px_video_bytes": cur_px_video,
+        "voice_bytes": v_bytes,
+        "sfx_bytes": sfx_item["bytes"] if sfx_item else None,
+        "voice_text": str(row.get("配音文字", "")).strip(),
+    })
+
+total_video_sec = sum(s["duration"] for s in ready_scenes)
+
+m1, m2, m3, m4 = st.columns(4)
+m1.metric("总分镜数", f"{len(ready_scenes)} 镜")
+m2.metric("视觉画面就绪", f"{len(ready_scenes) - len(missing_visual)} / {len(ready_scenes)}")
+m3.metric("精确配音就绪", f"{len(ready_scenes) - len(missing_voice)} / {len(ready_scenes)}")
+m4.metric("成片预计总时长", f"{total_video_sec:.1f} 秒")
+
+if missing_visual:
+    st.warning(f"⚠️ 镜头 {', '.join(missing_visual)} 尚未在第一页生成专属画面（合成时将自动沿用上一镜背景）。")
+if missing_voice:
+    st.warning(f"⚠️ 镜头 {', '.join(missing_voice)} 尚未在第二页生成配音（合成时将暂用静音填充）。")
 
     if has_voi:
         dur = voi_dur

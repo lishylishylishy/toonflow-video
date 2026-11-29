@@ -760,30 +760,6 @@ def render_full_video(
                 "-map", "[aout]", "-t", f"{float(sc['duration']):.3f}",
                 mixed_audio_path,
             ])
-            run_ffmpeg([
-                "ffmpeg", "-y", *audio_inputs,
-                "-filter_complex", ";".join(filter_parts),
-                "-map", "[aout]", "-t", f"{float(sc['duration']):.3f}",
-                mixed_audio_path,
-            ])
-            if len(mix_labels) > 1:
-            filter_parts.append(
-                f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
-            )
-
-            mixed_audio_path = os.path.join(tmpdir, f"mixed_{i}.wav")
-            run_ffmpeg([
-                "ffmpeg", "-y", *audio_inputs,
-                "-filter_complex", ";".join(filter_parts),
-                "-map", "[aout]", "-t", f"{float(sc['duration']):.3f}",
-                mixed_audio_path,
-            ])
-            else:
-                run_ffmpeg([
-                    "ffmpeg", "-y", "-i", voice_path,
-                    "-ar", "44100", "-ac", "2", "-af", f"volume={DEFAULT_VOICE_GAIN}",
-                    "-t", f"{dur:.3f}", mixed_audio_path,
-                ])
 
             # 3. 渲染底层干净背景 + 叠加 0.18s 果决弹出前景图层
             clip_out = os.path.join(tmpdir, f"clip_{i}.mp4")
@@ -885,7 +861,7 @@ def render_full_video(
             vid_inputs.extend(["-i", mixed_audio_path])
             audio_map_idx = v_in_idx
 
-# 使用 CRF 17 视觉无损高画质 + 限制 2 线程防爆 1GB 内存
+            # 使用 CRF 17 视觉无损高画质 + 限制 2 线程防爆 1GB 内存
             run_ffmpeg([
                 "ffmpeg", "-y", *vid_inputs,
                 "-filter_complex", ";".join(vf_chains),
@@ -961,13 +937,13 @@ def render_full_video(
                 f"{font_clause}FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
                 f"BackColour=&H66000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin_v}"
             )
-# 2. 字幕烧录处（CRF 18 视觉无损 + 限制 2 线程）
+            # 2. 字幕烧录处（CRF 18 视觉无损 + 限制 2 线程）
             run_ffmpeg([
-               "ffmpeg", "-y", "-i", current_mp4,
-               "-vf", f"subtitles='{esc_srt}':fontsdir='{esc_fdir}':force_style='{style_str}'",
-               "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
-               "-movflags", "+faststart",
-               "-c:a", "copy", final_mp4,
+                "ffmpeg", "-y", "-i", current_mp4,
+                "-vf", f"subtitles='{esc_srt}':fontsdir='{esc_fdir}':force_style='{style_str}'",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
+                "-movflags", "+faststart",
+                "-c:a", "copy", final_mp4,
             ])
         else:
             final_mp4 = current_mp4
@@ -979,7 +955,6 @@ def render_full_video(
         import shutil
         shutil.copyfile(final_mp4, out_disk_path)
         return out_disk_path
-
 
 # 🖥️ 【UI 界面渲染】
 # ==============================================================================

@@ -150,7 +150,7 @@ def sync_sheet_and_retag_caches() -> list[dict]:
                 if cname in vis_keys:
                     if bg_txt and bg_txt in by_vis_text and cname in by_vis_text[bg_txt]:
                         matched_val = by_vis_text[bg_txt][cname]
-                    elif bg_txt != "" and new_seq in by_seq and cname in by_seq[new_seq]:
+                    elif bg_txt and bg_txt.lower() != "dark_grid" and new_seq in by_seq and cname in by_seq[new_seq]:
                         matched_val = by_seq[new_seq][cname]
                 elif cname in voice_keys:
                     if voi_txt and voi_txt in by_voice_text and cname in by_voice_text[voi_txt]:
@@ -1022,33 +1022,37 @@ for idx, row in enumerate(records):
     seq = str(row.get("序号", idx + 1)).strip()
     bg_prompt = str(row.get("背景提示词", "")).strip()
     has_own_media = (idx in visual_cache) or (idx in px_video_cache) or (idx in bg_raw_cache)
+
     voi_item = voice_cache.get(idx)
     voi_dur = float(voi_item.get("duration", 0)) if isinstance(voi_item, dict) else 0.0
     has_voi = voi_dur > 0
 
     if bg_prompt.lower() == "dark_grid":
-        # 明确指定深色网格底，重置继承状态且不报缺失警告
+        # 明确指定深色网格底，清空向上继承链
         cur_raw_bg = None
         cur_px_video = None
+        cur_vis_preview = None
         last_raw_bg = None
         last_px_video = None
         last_vis_preview = None
     elif has_own_media:
-        # 当前镜有自己生成的图或视频，更新为最新可继承背景
+        # 1. 有自己的背景图/视频：直接用自己的，并记为最新的向上继承源
         cur_raw_bg = bg_raw_cache.get(idx)
         cur_px_video = px_video_cache.get(idx)
+        cur_vis_preview = visual_cache.get(idx)
         last_raw_bg = cur_raw_bg
         last_px_video = cur_px_video
-        if idx in visual_cache:
-            last_vis_preview = visual_cache[idx]
-    elif bg_prompt == "" and (last_raw_bg is not None or last_px_video is not None):
-        # 背景提示词留空：直接沿用上一镜的背景图或实拍视频
+        last_vis_preview = cur_vis_preview
+    elif bg_prompt == "":
+        # 2. 没有自己的背景（留空）：直接往上抓最近一个有背景的片段（上一个没有就再上一个）
         cur_raw_bg = last_raw_bg
         cur_px_video = last_px_video
+        cur_vis_preview = last_vis_preview
     else:
-        # 填了提示词但尚未在第1页生成，或首镜就留空：暂用深色网格并记录提醒
+        # 填了新提示词但第 1 页尚未生图：提示缺失并暂用深色网格
         cur_raw_bg = None
         cur_px_video = None
+        cur_vis_preview = None
         missing_visual.append(seq)
 
     if not has_voi:
@@ -1065,10 +1069,8 @@ for idx, row in enumerate(records):
         dur = max(1.0, dur)
         v_bytes = create_silent_wav(dur)
 
-    if idx in visual_cache:
-        vis_bytes = visual_cache[idx]
-    elif bg_prompt == "" and last_vis_preview is not None:
-        vis_bytes = last_vis_preview
+    if cur_vis_preview is not None:
+        vis_bytes = cur_vis_preview
     else:
         buf = BytesIO()
         Image.new("RGB", (1920, 1080), (15, 20, 28)).save(buf, format="JPEG")

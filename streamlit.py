@@ -2,6 +2,69 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFilter
 try:
+    def _patch_drawable_canvas_bg():
+    import streamlit.elements.image as st_image
+    if getattr(st_image, "_canvas_bg_patched", False):
+        return
+
+    def _compat_image_to_url(image, width=-1, clamp=True, channels="RGB", output_format="PNG", image_id=""):
+        try:
+            from streamlit.elements.lib.image_utils import image_to_url as _fn
+            from streamlit.elements.lib.layout_utils import LayoutConfig
+            w_val = width if isinstance(width, int) and width > 0 else "content"
+            return _fn(image, LayoutConfig(width=w_val), clamp, channels, output_format, image_id)
+        except Exception:
+            pass
+        try:
+            from streamlit.elements.lib.image_utils import image_to_url as _fn
+            return _fn(image, width, clamp, channels, output_format, image_id)
+        except Exception:
+            pass
+        from io import BytesIO
+        from PIL import Image
+        from streamlit.runtime import get_instance
+        buf = BytesIO()
+        if isinstance(image, Image.Image):
+            image.save(buf, format="PNG")
+            raw = buf.getvalue()
+        else:
+            raw = image
+        return get_instance().media_file_mgr.add(raw, "image/png", str(image_id or "canvas_bg"))
+
+    st_image.image_to_url = _compat_image_to_url
+    st_image._canvas_bg_patched = True
+
+def _patch_canvas_bg():
+    import streamlit.elements.image as st_image
+    if getattr(st_image, "_canvas_bg_patched", False):
+        return
+
+    def _compat_image_to_url(image, width=-1, clamp=True, channels="RGB", output_format="PNG", image_id=""):
+        try:
+            from streamlit.elements.lib.image_utils import image_to_url as _fn
+            from streamlit.elements.lib.layout_utils import LayoutConfig
+            w_val = width if isinstance(width, int) and width > 0 else "content"
+            return _fn(image, LayoutConfig(width=w_val), clamp, channels, output_format, image_id)
+        except Exception:
+            pass
+        try:
+            from streamlit.elements.lib.image_utils import image_to_url as _fn
+            return _fn(image, width, clamp, channels, output_format, image_id)
+        except Exception:
+            pass
+        from streamlit.runtime import get_instance
+        buf = BytesIO()
+        raw = image
+        if isinstance(image, Image.Image):
+            image.save(buf, format="PNG")
+            raw = buf.getvalue()
+        return get_instance().media_file_mgr.add(raw, "image/png", str(image_id or "canvas_bg"))
+
+    st_image.image_to_url = _compat_image_to_url
+    st_image._canvas_bg_patched = True
+
+try:
+    _patch_canvas_bg()
     from streamlit_drawable_canvas import st_canvas
     HAS_CANVAS = True
 except Exception:
@@ -604,12 +667,54 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
     return out_buf.getvalue()
 
 
+import os, re
+
+MEDIA_CACHE_DIR = os.path.join(os.getcwd(), "media_cache")
+os.makedirs(MEDIA_CACHE_DIR, exist_ok=True)
+
+def _save_bg_disk(idx: int, data):
+    path = os.path.join(MEDIA_CACHE_DIR, f"bg_{idx}.bin")
+    if data:
+        with open(path, "wb") as f:
+            f.write(data)
+    elif os.path.exists(path):
+        os.remove(path)
+
+def _save_vid_disk(idx: int, data):
+    path = os.path.join(MEDIA_CACHE_DIR, f"vid_{idx}.mp4")
+    if data:
+        with open(path, "wb") as f:
+            f.write(data)
+    elif os.path.exists(path):
+        os.remove(path)
+
+def _load_disk_cache_once():
+    import streamlit as st
+    if st.session_state.get("_disk_cache_loaded"):
+        return
+    st.session_state.setdefault("bg_raw_cache", {})
+    st.session_state.setdefault("px_video_cache", {})
+    for fn in os.listdir(MEDIA_CACHE_DIR):
+        m_bg = re.match(r"^bg_(\d+)\.bin$", fn)
+        if m_bg:
+            with open(os.path.join(MEDIA_CACHE_DIR, fn), "rb") as f:
+                st.session_state["bg_raw_cache"].setdefault(int(m_bg.group(1)), f.read())
+        m_vid = re.match(r"^vid_(\d+)\.mp4$", fn)
+        if m_vid:
+            with open(os.path.join(MEDIA_CACHE_DIR, fn), "rb") as f:
+                st.session_state["px_video_cache"].setdefault(int(m_vid.group(1)), f.read())
+    st.session_state["_disk_cache_loaded"] = True
+
+_load_disk_cache_once()
+
 def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: str, px_key: str, ms_size: str, px_orient: str, pick_offset: int = 0):
     """根据前缀自动路由：dark_grid / px:视频检索 / 魔搭AI生图"""
     clean_p = bg_prompt.strip()
     if not clean_p or clean_p == "dark_grid":
         st.session_state["bg_raw_cache"][idx] = None
         st.session_state["px_video_cache"].pop(idx, None)
+        _save_bg_disk(idx, None)
+        _save_vid_disk(idx, None)
         return
 
     if clean_p.lower().startswith(("px:", "px：")):
@@ -618,12 +723,16 @@ def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: st
         mp4_bytes, frame_bytes = fetch_pexels_video(clean_p, px_key, orientation=px_orient, pick_offset=pick_offset)
         st.session_state["px_video_cache"][idx] = mp4_bytes
         st.session_state["bg_raw_cache"][idx] = frame_bytes if frame_bytes else None
+        _save_vid_disk(idx, mp4_bytes)
+        _save_bg_disk(idx, frame_bytes if frame_bytes else None)
     else:
         if not ms_key:
             raise RuntimeError("未检测到魔搭 API Key（请在 Secrets 中配置 MODELSCOPE_API_KEY）")
         raw_bg = call_modelscope_image(clean_p, ms_model, ms_key, ms_size)
         st.session_state["bg_raw_cache"][idx] = raw_bg
         st.session_state["px_video_cache"].pop(idx, None)
+        _save_bg_disk(idx, raw_bg)
+        _save_vid_disk(idx, None)
         
 # 图片动画===================================================================
 def _bilinear_sample(img_f: np.ndarray, sx: np.ndarray, sy: np.ndarray) -> np.ndarray:
@@ -1073,7 +1182,7 @@ try:
                                     with b_c2:
                                         brush_w = st.slider("画笔粗细", 10, 80, 32, key=f"mbrush_{idx}")
 
-                                    cw, ch = (560, 315) if is_landscape else (315, 560)
+                                    cw, ch = (400, 225) if is_landscape else (240, 426)
                                     canvas_bg = Image.open(BytesIO(raw_bg_bytes)).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
                                     st.caption("直接在图上涂抹生效区（可画线条、画圈或分散涂多处，左下角可撤销/清空）：")
                                     canvas_res = st_canvas(

@@ -65,7 +65,7 @@ CHAR_SAFE_AREA_RATIO = 0.0                     # 人物在场时，标题与图�
 
 # 7. 默认混音与运镜参数
 DEFAULT_VOICE_GAIN = 1.35                       # 人声配音音量增益倍数
-DEFAULT_SFX_VOLUME = 0.35                       # 环境音/动效默认音量（0.0 ~ 1.0）
+DEFAULT_SFX_VOLUME = 0.40                       # 环境音/动效默认音量（0.0 ~ 1.0）
 DEFAULT_BGM_VOLUME = 0.12                       # 全局背景音乐默认音量（0.0 ~ 0.5）
 DEFAULT_KEN_BURNS = False                       # 是否默认开启背景图微幅推进
 

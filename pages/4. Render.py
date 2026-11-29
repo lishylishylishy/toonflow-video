@@ -96,44 +96,75 @@ def _norm_seq_id(row: dict, fallback_idx: int) -> str:
 
 def sync_sheet_and_retag_caches() -> list[dict]:
     """
-    重新从 Google 表格抓取最新分镜，并根据【序号】自动为已生成的图文、视频、配音、音效重新打标签，
-    确保插入新行或调整顺序时，前面页面生成的素材全部保留并自动对齐到新位置。
+    重新从 Google 表格抓取最新分镜，优先按内容指纹（背景提示词/配音文字/背景音）匹配旧素材，
+    再按【序号】兜底重排标签，确保在表格中间插入新行并重排序号时，后续素材不丢失、不错位。
     """
     old_records = st.session_state.get("script_data") or _store.get("script_data") or []
     new_records = fetch_motion_records()
 
-    indexed_cache_keys = [
-        "bg_raw_cache",
-        "px_video_cache",
-        "px_offset_map",
-        "visual_cache",
-        "voice_cache",
-        "sfx_cache",
-        "sfx_final_cache",
-    ]
+    vis_keys = ["bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache"]
+    voice_keys = ["voice_cache"]
+    sfx_keys = ["sfx_cache", "sfx_final_cache"]
+    all_keys = vis_keys + voice_keys + sfx_keys
 
     if old_records:
-        # 1. 按旧分镜的【序号】打包所有已生成的素材
-        tagged_assets = {}
+        by_vis_text = {}
+        by_voice_text = {}
+        by_sfx_text = {}
+        by_seq = {}
+
         for old_idx, old_row in enumerate(old_records):
             seq_key = _norm_seq_id(old_row, old_idx)
+            bg_txt = str(old_row.get("背景提示词", "")).strip()
+            voi_txt = str(old_row.get("配音文字", "")).strip()
+            sfx_txt = str(old_row.get("背景音", "")).strip()
+
             bucket = {}
-            for cname in indexed_cache_keys:
+            for cname in all_keys:
                 cdict = _store.get(cname) or st.session_state.get(cname) or {}
                 if old_idx in cdict:
+                    if cname == "voice_cache" and float(cdict[old_idx].get("duration", 0)) <= 0:
+                        continue
                     bucket[cname] = cdict[old_idx]
-            if bucket:
-                tagged_assets[seq_key] = bucket
 
-        # 2. 按新表格的【序号】重新贴上新的索引标签
-        for cname in indexed_cache_keys:
+            if bucket:
+                by_seq[seq_key] = bucket
+                if bg_txt and bg_txt.lower() != "dark_grid":
+                    by_vis_text[bg_txt] = {k: v for k, v in bucket.items() if k in vis_keys}
+                if voi_txt:
+                    by_voice_text[voi_txt] = {k: v for k, v in bucket.items() if k in voice_keys}
+                if sfx_txt and sfx_txt.lower() != "none":
+                    by_sfx_text[sfx_txt] = {k: v for k, v in bucket.items() if k in sfx_keys}
+
+        for cname in all_keys:
             old_dict = _store.get(cname) or st.session_state.get(cname) or {}
-            # 保留非数字键（若有），数字键按新序号重排
             rebuilt = {k: v for k, v in old_dict.items() if not isinstance(k, int)}
+
             for new_idx, new_row in enumerate(new_records):
                 new_seq = _norm_seq_id(new_row, new_idx)
-                if new_seq in tagged_assets and cname in tagged_assets[new_seq]:
-                    rebuilt[new_idx] = tagged_assets[new_seq][cname]
+                bg_txt = str(new_row.get("背景提示词", "")).strip()
+                voi_txt = str(new_row.get("配音文字", "")).strip()
+                sfx_txt = str(new_row.get("背景音", "")).strip()
+
+                matched_val = None
+                if cname in vis_keys:
+                    if bg_txt and bg_txt in by_vis_text and cname in by_vis_text[bg_txt]:
+                        matched_val = by_vis_text[bg_txt][cname]
+                    elif bg_txt != "" and new_seq in by_seq and cname in by_seq[new_seq]:
+                        matched_val = by_seq[new_seq][cname]
+                elif cname in voice_keys:
+                    if voi_txt and voi_txt in by_voice_text and cname in by_voice_text[voi_txt]:
+                        matched_val = by_voice_text[voi_txt][cname]
+                    elif voi_txt != "" and new_seq in by_seq and cname in by_seq[new_seq]:
+                        matched_val = by_seq[new_seq][cname]
+                elif cname in sfx_keys:
+                    if sfx_txt and sfx_txt in by_sfx_text and cname in by_sfx_text[sfx_txt]:
+                        matched_val = by_sfx_text[sfx_txt][cname]
+                    elif sfx_txt != "" and new_seq in by_seq and cname in by_seq[new_seq]:
+                        matched_val = by_seq[new_seq][cname]
+
+                if matched_val is not None:
+                    rebuilt[new_idx] = matched_val
 
             if cname not in _store or not isinstance(_store[cname], dict):
                 _store[cname] = {}
@@ -991,7 +1022,9 @@ for idx, row in enumerate(records):
     seq = str(row.get("序号", idx + 1)).strip()
     bg_prompt = str(row.get("背景提示词", "")).strip()
     has_own_media = (idx in visual_cache) or (idx in px_video_cache) or (idx in bg_raw_cache)
-    has_voi = idx in voice_cache
+    voi_item = voice_cache.get(idx)
+    voi_dur = float(voi_item.get("duration", 0)) if isinstance(voi_item, dict) else 0.0
+    has_voi = voi_dur > 0
 
     if bg_prompt.lower() == "dark_grid":
         # 明确指定深色网格底，重置继承状态且不报缺失警告
@@ -1022,8 +1055,8 @@ for idx, row in enumerate(records):
         missing_voice.append(seq)
 
     if has_voi:
-        dur = float(voice_cache[idx]["duration"])
-        v_bytes = voice_cache[idx]["bytes"]
+        dur = voi_dur
+        v_bytes = voi_item["bytes"]
     else:
         try:
             dur = float(row.get("片段时长", 5.0))

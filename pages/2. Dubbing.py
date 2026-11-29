@@ -206,7 +206,27 @@ def update_segment_durations(group_items: list[dict], wav_bytes: bytes, tab_name
     except Exception as e:
         st.warning(f"音频已生成，但同步写入 Google 表格「片段时长」失败：{e}")
 
-
+def fill_silent_durations(tab_name: str) -> int:
+    """无配音片段：直接取标题或图表数据长度（取大值）粗略算时长（最少 3 秒）并回写表格"""
+    updates = []
+    for idx, row in enumerate(st.session_state.get("script_data", [])):
+        if not str(row.get("配音文字", "")).strip() and idx not in st.session_state.get("voice_cache", {}):
+            n = max(len(str(row.get("标题文字", "")).strip()), len(str(row.get("图表数据", "")).strip()))
+            dur = round(max(3.0, 1.0 + n * 0.25), 1)
+            row["片段时长"] = dur
+            updates.append((idx, dur))
+    if updates:
+        _store["script_data"] = st.session_state.script_data
+        st.session_state["shared_script_df"] = pd.DataFrame(st.session_state.script_data)
+        try:
+            ws = get_gspread_client().open_by_url(get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)).worksheet(tab_name)
+            headers = [h.strip() for h in ws.row_values(1)]
+            if "片段时长" in headers:
+                col = headers.index("片段时长") + 1
+                ws.batch_update([{"range": _cell_a1(i + 2, col), "values": [[d]]} for i, d in updates])
+        except Exception as e:
+            st.warning(f"无配音时长写入表格失败：{e}")
+    return len(updates)
 def group_segments(segments: list[dict], split_every_line: bool) -> list[dict]:
     """
     支持两种分组模式：
@@ -654,10 +674,15 @@ if "script_data" in st.session_state and st.session_state.script_data:
                         )
                         time.sleep(21)
 
+                fill_silent_durations(target_tab)
                 status.text("全部生成并缓存在网页中！")
                 st.success(
                     f"已成功生成 {len(st.session_state['audio_cache'])}/{len(groups)} 组配音文件，并同步更新 `{target_tab}` 的片段时长！"
                 )
+
+        if st.button("⏱️ 单独回填无配音片段时长（最少3秒）", use_container_width=True):
+            cnt = fill_silent_durations(target_tab)
+            st.success(f"已更新 {cnt} 个无配音片段的时长！")
 
         # 3. 按分组展示明细，支持修改台词后单独覆盖重做
         st.markdown("---")

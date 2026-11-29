@@ -450,7 +450,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             tx = center_x - total_title_w // 2
             ty = int(h * 0.32)
         else:
-            tx = int(w * CHAR_SAFE_AREA_RATIO) if char_pos == "left" else int(w * 0.08)
+            tx = int(w * 0.08)
             ty = int(h * 0.08)
 
         cur_x = tx

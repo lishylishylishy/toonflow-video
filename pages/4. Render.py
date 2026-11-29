@@ -53,7 +53,7 @@ CAPTION_MARGIN_V_RATIO = 0.012                  # 字幕距离画面最底部的
 # 6. 卡片动效速度与出场节奏（Q弹放大 + 微晃）
 CARD_ANIM_SPEED = 0.55                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
 CARD_BOUNCE_AMP = 0.30                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
-CARD_BREATH_PX = 3.5                            # 卡片定住后的上下微幅呼吸浮动像素（0=完全静止，3.5=柔和呼吸感）
+CARD_BREATH_PX = 0.0                            # 卡片定住后的上下微幅呼吸浮动像素（0=完全静止，3.5=柔和呼吸感）
 CARD_TIMELINE_SPAN = 0.68                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.68 = 前68%时间平均分配）
 
 # 7. 默认混音与运镜参数
@@ -276,10 +276,10 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         if len(parts) > 1 and parts[1].strip():
             b_draw.text((tx, ty + int(h * 0.088)), parts[1].strip(), fill=COLOR_SUBTITLE, font=font_sub)
 
-    if title_raw or (char_spec and char_pos in ("left", "right")):
-        buf = BytesIO()
-        base_canvas.save(buf, format="PNG")
-        layers.append({"png": buf.getvalue(), "start": 0.05, "dir": "up", "cue": "pop"})
+        if title_raw or (char_spec and char_pos in ("left", "right")):
+            buf = BytesIO()
+            base_canvas.save(buf, format="PNG")
+            layers.append({"png": buf.getvalue(), "start": 0.05, "dir": "up", "cue": "pop", "role": "title"})
 
     # 2. 图表/卡片依次果决弹出（按顶部配置的 CARD_TIMELINE_SPAN 均匀分配出场时间）
     usable_span = max(1.0, duration * CARD_TIMELINE_SPAN)
@@ -652,18 +652,26 @@ def render_full_video(
                 breath_px = 0.0 if touches_bottom else CARD_BREATH_PX
 
                 next_pad = f"bg{v_in_idx}"
-                if lyr.get("dir") == "right":
-                    x_expr = f"if(between({dt},0,{snap:.3f}),-{int(w*0.045)}*pow(1-{p},3),0)"
-                    y_expr = "0"
+                if lyr.get("role") == "title":
+                    # 主标题与人物立绘：干脆上浮出现后彻底静止，稳重不晃动
+                    t_snap = 0.22
+                    y_expr = f"if(between({dt},0,{t_snap:.2f}),{int(h*0.04)}*pow(1-({dt}/{t_snap:.2f}),3),0)"
                     vf_chains.append(
-                        f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                        f"[{prev_pad}][{v_in_idx}:v]overlay=x='0':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                    )
+                elif lyr.get("dir") == "right":
+                    # 时间轴横线与坐标轴：从左向右平滑展开
+                    x_expr = f"if(between({dt},0,{snap:.3f}),-{int(w*0.045)}*pow(1-{p},3),0)"
+                    vf_chains.append(
+                        f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='0':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
                 else:
+                    # 卡片、时间轴节点、柱状图：出场瞬间 Q 弹放大 + 调皮微晃一下，随后彻底钉住
                     amp = CARD_BOUNCE_AMP
                     s_expr = f"if(between({dt},0,{snap:.3f}),1-{amp:.2f}*exp(-6.5*{p})*cos(13.5*{p}),1)"
-                    dx_wobble = f"{int(w*0.015*(amp/0.32))}*exp(-6.0*{p})*sin(16.0*{p})"
-                    dy_bounce = f"{int(h*0.055)}*exp(-6.0*{p})*cos(11.0*{p})"
-                    dy_breath = f"if(gt(t,{t0+snap:.2f}),{breath_px:.1f}*sin((t-{t0+snap:.2f})*2.5),0)"
+                    dx_wobble = f"{int(w*0.012*(amp/0.28))}*exp(-6.5*{p})*sin(15.0*{p})"
+                    dy_bounce = f"{int(h*0.045)}*exp(-6.5*{p})*cos(11.0*{p})"
+                    dy_breath = f"if(gt(t,{t0+snap:.2f}),{breath_px:.1f}*sin((t-{t0+snap:.2f})*2.5),0)" if breath_px > 0 else "0"
 
                     x_expr = f"{cx:.1f}*(1-({s_expr}))+if(between({dt},0,{snap:.3f}),{dx_wobble},0)"
                     y_expr = f"{cy:.1f}*(1-({s_expr}))+if(between({dt},0,{snap:.3f}),{dy_bounce},{dy_breath})"

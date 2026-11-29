@@ -280,8 +280,8 @@ def resolve_bar_color(label: str, raw_v: str, is_last: bool) -> tuple[int, int, 
     base = COLOR_THEME_ACCENT if is_last else COLOR_THEME_PRIMARY
     return (*base, 245)
     
-def draw_metal_box(canvas: Image.Image, box: tuple, radius: int, rgb: tuple, a_top: int = 180, a_bot: int = 60, border_w: int = 2):
-    """金属半透明渐变色块（保留原识别色 + 纵向透底渐变 + 顶部金属高光边）"""
+def draw_metal_box(canvas: Image.Image, box: tuple, radius: int, rgb: tuple, a_top: int = 180, a_bot: int = 60, border_w: int = 2, round_bottom: bool = True):
+    """金属半透明渐变色块（支持四边圆角或仅顶部圆角）"""
     x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
     bw, bh = max(4, x2 - x1), max(4, y2 - y1)
     rad = min(max(0, int(radius)), bw // 2, bh // 2)
@@ -297,14 +297,17 @@ def draw_metal_box(canvas: Image.Image, box: tuple, radius: int, rgb: tuple, a_t
         )
         for y in range(bh)
     ])
+    mask_bottom = (bh - 1) if round_bottom else (bh - 1 + rad)
     mask = Image.new("L", (bw, bh), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=rad, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, bw - 1, mask_bottom], radius=rad, fill=255)
     patch = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
     patch.paste(grad.resize((bw, bh), Image.Resampling.BILINEAR), (0, 0), mask)
 
     pd = ImageDraw.Draw(patch)
     rim = (min(255, int(r * 0.72 + 90)), min(255, int(g * 0.72 + 90)), min(255, int(b * 0.72 + 90)), 225)
-    pd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=rad, outline=rim, width=border_w)
+    pd.rounded_rectangle([0, 0, bw - 1, mask_bottom], radius=rad, outline=rim, width=border_w)
+    if not round_bottom:
+        pd.line([(0, bh - 1), (bw - 1, bh - 1)], fill=rim, width=border_w)
     spec = (min(255, r + 115), min(255, g + 115), min(255, b + 115), 220)
     pad_x = max(2, rad // 2)
     if bw > pad_x * 2 + 4:
@@ -417,7 +420,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             line_c.save(lbuf, format="PNG")
             layers.append({"png": lbuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
 
-            dot_r = max(14, int(h * 0.019))
+            dot_r = max(10, int(h * 0.012))
             box_top_offset = int(h * 0.036)
             box_bottom_offset = int(h * 0.205)
 
@@ -430,11 +433,12 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 cw_ss = card_w * ss
                 r_ss = dot_r * ss
 
-                pr, pg, pb = COLOR_THEME_PRIMARY
-                rim_c = (min(255, pr + 95), min(255, pg + 95), min(255, pb + 95), 245)
-                d.ellipse([px - r_ss, cy_ss - r_ss, px + r_ss, cy_ss + r_ss], fill=(pr, pg, pb, 85), outline=rim_c, width=max(4, int(h * 0.004 * ss)))
-                d.ellipse([px - int(r_ss * 0.62), cy_ss - int(r_ss * 0.62), px + int(r_ss * 0.62), cy_ss + int(r_ss * 0.62)], fill=(18, 25, 38, 235), outline=rim_c, width=max(3, int(h * 0.003 * ss)))
-                d.ellipse([px - int(r_ss * 0.28), cy_ss - int(r_ss * 0.28), px + int(r_ss * 0.28), cy_ss + int(r_ss * 0.28)], fill=rim_c)
+                d.ellipse(
+                    [px - r_ss, cy_ss - r_ss, px + r_ss, cy_ss + r_ss],
+                    fill=(*COLOR_TITLE_HIGHLIGHT, 255),
+                    outline=(255, 255, 255, 245),
+                    width=max(3, int(h * 0.003 * ss)),
+                )
 
                 font_sm_2x = get_chinese_font(int(h * CARD_FONT_RATIO * ss), is_title=False)
                 font_xs_2x = get_chinese_font(int(h * TIMELINE_DESC_RATIO * ss), is_title=False)
@@ -485,8 +489,9 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 d = ImageDraw.Draw(c)
                 cx1 = area_left + i * (card_w + gap)
                 cx2 = cx1 + card_w
-                draw_metal_box(c, (cx1, card_top, cx2, card_bottom), int(h * 0.018), (22, 32, 48), a_top=210, a_bot=140, border_w=max(3, int(h * 0.004)))
-                draw_metal_box(c, (cx1, card_top, cx2, card_top + header_h), int(h * 0.018), COLOR_THEME_PRIMARY, a_top=165, a_bot=65, border_w=max(2, int(h * 0.003)))
+                rad_card = int(h * 0.018)
+                draw_metal_box(c, (cx1, card_top, cx2, card_bottom), rad_card, (22, 32, 48), a_top=210, a_bot=140, border_w=max(2, int(h * 0.003)), round_bottom=True)
+                draw_metal_box(c, (cx1, card_top, cx2, card_top + header_h), rad_card, COLOR_THEME_PRIMARY, a_top=165, a_bot=65, border_w=max(2, int(h * 0.003)), round_bottom=False)
                 d.text((cx1 + int(w * 0.014), card_top + int(header_h * 0.24)), c_title.strip(), fill=COLOR_TITLE_MAIN, font=font_sm)
                 body_str = c_body.strip()
                 line_len = max(5, (card_w - int(w * 0.028)) // int(h * CARD_FONT_RATIO * 1.05))
@@ -511,7 +516,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 pairs.append((k.strip(), float(num_match.group()) if num_match else None, clean_v_display, v.strip()))
         if pairs:
             area_top = int(h * 0.32)
-            area_bottom = int(h * 0.75)  # 上移底线，为底部字幕留足安全间距
+            area_bottom = int(h * 0.75)
             area_h = area_bottom - area_top
             has_nums = any(p[1] is not None for p in pairs)
             max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
@@ -542,12 +547,8 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 for i, (px, py, label, disp_v, raw_v) in enumerate(pts):
                     c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                     d = ImageDraw.Draw(c)
-                    r, g, b = resolve_bar_color(label, raw_v, is_last=(i == count - 1))[:3]
-                    rim_c = (min(255, r + 95), min(255, g + 95), min(255, b + 95), 245)
-                    r_dot = max(13, int(h * 0.017))
-                    d.ellipse([px - r_dot, py - r_dot, px + r_dot, py + r_dot], fill=(r, g, b, 90), outline=rim_c, width=3)
-                    d.ellipse([px - int(r_dot * 0.6), py - int(r_dot * 0.6), px + int(r_dot * 0.6), py + int(r_dot * 0.6)], fill=(18, 25, 38, 235), outline=rim_c, width=2)
-                    d.ellipse([px - int(r_dot * 0.28), py - int(r_dot * 0.28), px + int(r_dot * 0.28), py + int(r_dot * 0.28)], fill=rim_c)
+                    r_dot = max(10, int(h * 0.013))
+                    d.ellipse([px - r_dot, py - r_dot, px + r_dot, py + r_dot], fill=(*COLOR_TITLE_HIGHLIGHT, 255), outline=(255, 255, 255, 245), width=3)
                     d.text((px - int(w * 0.025), py - int(h * 0.055)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
                     d.text((px - int(w * 0.028), area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 250), font=font_sm)
                     buf = BytesIO()
@@ -565,13 +566,13 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     by = area_bottom - bh
                     color = resolve_bar_color(label, raw_v, is_last=(i == count - 1))
                     draw_metal_box(c, (bx, by, bx + bar_w, area_bottom), int(h * 0.010), color[:3], a_top=185, a_bot=60, border_w=max(2, int(h * 0.003)))
-                d.text((bx, by - int(h * 0.052)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
-                d.text((bx, area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 255), font=font_sm)
+                    d.text((bx, by - int(h * 0.052)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
+                    d.text((bx, area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 255), font=font_sm)
 
-                buf = BytesIO()
-                c.save(buf, format="PNG")
-                t_start = 0.6 + (i * (usable_span / count))
-                layers.append({"png": buf.getvalue(), "start": t_start, "dir": "up", "cue": "pop"})
+                    buf = BytesIO()
+                    c.save(buf, format="PNG")
+                    t_start = 0.6 + (i * (usable_span / count))
+                    layers.append({"png": buf.getvalue(), "start": t_start, "dir": "up", "cue": "pop"})
 
     return layers
 

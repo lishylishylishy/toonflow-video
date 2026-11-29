@@ -256,31 +256,45 @@ def make_ui_cue_wav(kind: str = "whoosh") -> bytes:
     return buf.getvalue()
 
 
-def resolve_bar_color(label: str, raw_v: str, is_last: bool) -> tuple[int, int, int, int]:
-    """根据柱状图标签或数值中的颜色词（如紫色、朱色、绿色）自动匹配真实颜色"""
-    combined = f"{label} {raw_v}"
-    hex_m = re.search(r"#([0-9a-fA-F]{6})", combined)
-    if hex_m:
-        hx = hex_m.group(1)
-        return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), 245)
+def draw_metal_box(canvas: Image.Image, box: tuple, radius: int, rgb: tuple, a_top: int = 180, a_bot: int = 60, border_w: int = 2):
+    """金属半透明渐变色块（保留原识别色 + 纵向透底渐变 + 顶部金属高光边）"""
+    x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
+    bw, bh = max(4, x2 - x1), max(4, y2 - y1)
+    rad = min(max(0, int(radius)), bw // 2, bh // 2)
+    r, g, b = rgb[:3]
 
-    color_keywords = [
-        (("紫",), (142, 92, 186, 245)),             # 温润绛紫（不发荧光）
-        (("朱", "赤", "绯", "红"), (196, 76, 72, 245)),  # 沉稳朱砂红
-        (("绿", "翠", "碧"), (62, 148, 102, 245)),   # 柔和松柏绿
-        (("青",), (58, 138, 142, 245)),             # 内敛天青色
-        (("蓝", "靛"), (72, 118, 188, 245)),        # 商务群青蓝
-        (("黄", "金"), (212, 168, 68, 245)),         # 哑光琥珀金（不刺眼）
-        (("橙", "橘"), (214, 126, 62, 245)),         # 暖调赭石橙
-        (("黑", "玄", "墨"), (64, 74, 90, 245)),     # 玄墨深灰（深底可见轮廓）
-        (("白", "素", "银"), (214, 220, 228, 245)),  # 柔和月白色（不惨白）
-    ]
-    for keys, rgba in color_keywords:
-        if any(k in combined for k in keys):
-            return rgba
-    base = COLOR_THEME_ACCENT if is_last else COLOR_THEME_PRIMARY
-    return (*base, 245)
+    grad = Image.new("RGBA", (1, bh))
+    grad.putdata([
+        (
+            min(255, int(r * (0.72 + 0.28 * (1 - y / max(1, bh - 1))) + (255 - r) * 0.25 * ((1 - y / max(1, bh - 1)) ** 1.4))),
+            min(255, int(g * (0.72 + 0.28 * (1 - y / max(1, bh - 1))) + (255 - g) * 0.25 * ((1 - y / max(1, bh - 1)) ** 1.4))),
+            min(255, int(b * (0.72 + 0.28 * (1 - y / max(1, bh - 1))) + (255 - b) * 0.25 * ((1 - y / max(1, bh - 1)) ** 1.4))),
+            int(a_bot + (a_top - a_bot) * ((1 - y / max(1, bh - 1)) ** 1.15)),
+        )
+        for y in range(bh)
+    ])
+    mask = Image.new("L", (bw, bh), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, bw - 1, bh - 1], radius=rad, fill=255)
+    patch = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+    patch.paste(grad.resize((bw, bh), Image.Resampling.BILINEAR), (0, 0), mask)
 
+    pd = ImageDraw.Draw(patch)
+    rim = (min(255, int(r * 0.72 + 90)), min(255, int(g * 0.72 + 90)), min(255, int(b * 0.72 + 90)), 225)
+    pd.rounded_rectangle([0, 0, bw - 1, bh - 1], radius=rad, outline=rim, width=border_w)
+    spec = (min(255, r + 115), min(255, g + 115), min(255, b + 115), 220)
+    pad_x = max(2, rad // 2)
+    if bw > pad_x * 2 + 4:
+        pd.line([(pad_x, border_w), (bw - 1 - pad_x, border_w)], fill=spec, width=max(1, border_w))
+    canvas.alpha_composite(patch, dest=(x1, y1))
+
+
+def draw_metal_line(d: ImageDraw.ImageDraw, pts: list, rgb: tuple, width: int = 6):
+    """金属光泽线条（外层金属柔光 + 阳极氧化主体 + 中心高光反光丝）"""
+    r, g, b = rgb[:3]
+    hi = (min(255, r + 110), min(255, g + 110), min(255, b + 110), 245)
+    d.line(pts, fill=(r, g, b, 85), width=width + 4)
+    d.line(pts, fill=(r, g, b, 220), width=width)
+    d.line(pts, fill=hi, width=max(2, width // 3))
 
 def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0) -> list[dict]:
     """

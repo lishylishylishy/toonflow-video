@@ -255,7 +255,31 @@ def make_ui_cue_wav(kind: str = "whoosh") -> bytes:
         wf.writeframes(bytes(frames))
     return buf.getvalue()
 
+def resolve_bar_color(label: str, raw_v: str, is_last: bool) -> tuple[int, int, int, int]:
+    """根据柱状图标签或数值中的颜色词（如紫色、朱色、绿色）自动匹配真实颜色"""
+    combined = f"{label} {raw_v}"
+    hex_m = re.search(r"#([0-9a-fA-F]{6})", combined)
+    if hex_m:
+        hx = hex_m.group(1)
+        return (int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16), 245)
 
+    color_keywords = [
+        (("紫",), (142, 92, 186, 245)),
+        (("朱", "赤", "绯", "红"), (196, 76, 72, 245)),
+        (("绿", "翠", "碧"), (62, 148, 102, 245)),
+        (("青",), (58, 138, 142, 245)),
+        (("蓝", "靛"), (72, 118, 188, 245)),
+        (("黄", "金"), (212, 168, 68, 245)),
+        (("橙", "橘"), (214, 126, 62, 245)),
+        (("黑", "玄", "墨"), (64, 74, 90, 245)),
+        (("白", "素", "银"), (214, 220, 228, 245)),
+    ]
+    for keys, rgba in color_keywords:
+        if any(k in combined for k in keys):
+            return rgba
+    base = COLOR_THEME_ACCENT if is_last else COLOR_THEME_PRIMARY
+    return (*base, 245)
+    
 def draw_metal_box(canvas: Image.Image, box: tuple, radius: int, rgb: tuple, a_top: int = 180, a_bot: int = 60, border_w: int = 2):
     """金属半透明渐变色块（保留原识别色 + 纵向透底渐变 + 顶部金属高光边）"""
     x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])

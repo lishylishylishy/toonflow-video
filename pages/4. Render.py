@@ -51,8 +51,8 @@ CAPTION_RATIO_PORTRAIT = 0.015                  # 9:16 竖屏字幕字号比例
 CAPTION_MARGIN_V_RATIO = 0.015                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
 
 # 6. 卡片动效速度与出场节奏（Q弹放大 + 微晃）
-CARD_ANIM_SPEED = 0.60                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
-CARD_BOUNCE_AMP = 0.31                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
+CARD_ANIM_SPEED = 0.55                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
+CARD_BOUNCE_AMP = 0.32                          # 弹性放大与晃动幅度（0.0=无弹跳，0.32=调皮Q弹，0.45=夸张卡通弹跳）
 CARD_BREATH_PX = 0.0                            # 卡片定住后的上下微幅呼吸浮动像素（0=完全静止，3.5=柔和呼吸感）
 CARD_TIMELINE_SPAN = 0.55                       # 多张卡片在当前镜头前多少比例时间内依次弹出（0.65 = 前65%时间平均分配）
 # 6. 顶层人物立绘独立控制参数（动效、尺寸、位置与避让区）
@@ -870,10 +870,10 @@ def render_full_video(
                 raw_vid_path = os.path.join(tmpdir, f"px_{i}.mp4")
                 with open(raw_vid_path, "wb") as f:
                     f.write(sc["px_video_bytes"])
-                vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
+                vid_inputs.extend(["-fflags", "+genpts", "-stream_loop", "-1", "-i", raw_vid_path])
                 vf_chains.append(
                     f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={w}:{h},fps={fps}[bg0]"
+                    f"crop={w}:{h},fps={fps},setsar=1,format=yuv420p,setpts=PTS-STARTPTS[bg0]"
                 )
             else:
                 bg_img_path = os.path.join(tmpdir, f"bg_{i}.jpg")

@@ -789,7 +789,15 @@ def render_full_video(
         pop_wav = make_ui_cue_wav("pop")
 
         for i, sc in enumerate(scenes):
-            dur = sc["duration"]
+            # 仅替换原来的 dur = sc["duration"]：优先采用表格【片段时长】
+            try:
+                sheet_dur = float(str(sc.get("row", {}).get("片段时长", "")).strip())
+                if sheet_dur > 0:
+                    sc["duration"] = sheet_dur
+            except ValueError:
+                pass
+            dur = float(sc["duration"])
+
             status_box.info(f"🎬 正在高清渲染第 {i + 1}/{len(scenes)} 镜（{w}x{h} · 时长 {dur:.2f}s）...")
 
             # 1. 生成当前镜头的依次出场前景图层
@@ -801,7 +809,7 @@ def render_full_video(
                 f.write(sc["voice_bytes"])
 
             audio_inputs = ["-i", voice_path]
-            filter_parts = [f"[0:a]aresample=44100,aformat=channel_layouts=stereo,volume={DEFAULT_VOICE_GAIN}[v]"]
+            filter_parts = [f"[0:a]aresample=44100,aformat=channel_layouts=stereo,volume={DEFAULT_VOICE_GAIN},apad[v]"]
             mix_labels = ["[v]"]
             in_idx = 1
 

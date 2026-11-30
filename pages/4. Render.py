@@ -194,12 +194,16 @@ _has_p1_in_ss = bool(st.session_state.get("bg_raw_cache") or st.session_state.ge
 for _k in _CACHE_DICT_KEYS:
     _ss_val = st.session_state.get(_k)
     _st_val = _store.get(_k)
-    if isinstance(_ss_val, dict):
-        # 直接引用第 1~3 页的真实缓存对象，不再复制副本 # 第 1~3 页新增/换图/删视频时，第 4 页实时同步且零额外内存开销
-        if _ss_val or not _st_val or (_k in _P1_KEYS and _has_p1_in_ss):
+    if isinstance(_ss_val, dict) and _ss_val:
+        # 只要当前会话有最新素材，直接清空并替换旧缓存，绝不混入历史残留
+        if isinstance(_st_val, dict) and _st_val is not _ss_val:
+            _st_val.clear()
+            _st_val.update(_ss_val)
+        else:
             _store[_k] = _ss_val
-    if isinstance(_store.get(_k), dict):
         st.session_state[_k] = _store[_k]
+    elif isinstance(_st_val, dict):
+        st.session_state[_k] = _st_val
 
 if st.session_state.get("script_data"):
     _store["script_data"] = st.session_state["script_data"]
@@ -1126,15 +1130,18 @@ with col_title:
     st.caption("自动整合第 1 页视觉画面/实拍视频、第 2 页精确配音、第 3 页环境音效与自动字幕，一键输出 1080p 高清 MP4。")
 with col_refresh:
     st.write("")
-    if st.button("🔄 刷新最新素材", help="重新读取第 1~3 页最新缓存的图片、视频、配音和音效", use_container_width=True):
+    if st.button("🔄 刷新最新素材", help="用第 1~3 页最新素材直接替换旧缓存", use_container_width=True):
+        import shutil
+        _old_disk = os.path.join(tempfile.gettempdir(), "auto_motion_sfx_disk")
+        if os.path.exists(_old_disk):
+            shutil.rmtree(_old_disk, ignore_errors=True)
         for _ck in _CACHE_DICT_KEYS:
-            _s1 = _store.get(_ck) if isinstance(_store.get(_ck), dict) else {}
-            _s2 = st.session_state.get(_ck) if isinstance(st.session_state.get(_ck), dict) else {}
-            _merged = {**_s1, **_s2}
-            _store[_ck] = _merged
-            st.session_state[_ck] = _merged
+            _ss_val = st.session_state.get(_ck)
+            if isinstance(_ss_val, dict):
+                _store[_ck] = dict(_ss_val)
+                st.session_state[_ck] = _store[_ck]
         gc.collect()
-        st.toast("✅ 已同步第 1~3 页最新素材缓存")
+        st.toast("✅ 已用第 1~3 页最新素材替换旧缓存")
         st.rerun()
 with col_sync:
     st.write("")
@@ -1191,9 +1198,11 @@ if not voice_cache and st.session_state.get("audio_cache"):
 
 # 1. 素材就绪状态总览
 st.markdown("### 1. 全流程素材就绪检查")
-
-sfx_disk_dir = os.path.join(tempfile.gettempdir(), "auto_motion_sfx_disk")
-os.makedirs(sfx_disk_dir, exist_ok=True)
+# 每次渲染前清理旧磁盘残余，只认第 3 页当前最新生成的音效
+_old_sfx_disk = os.path.join(tempfile.gettempdir(), "auto_motion_sfx_disk")
+if os.path.exists(_old_sfx_disk):
+    import shutil
+    shutil.rmtree(_old_sfx_disk, ignore_errors=True)
 
 _default_buf = BytesIO()
 Image.new("RGB", (1920, 1080), (15, 20, 28)).save(_default_buf, format="JPEG")
@@ -1219,9 +1228,9 @@ def _is_valid_audio_bytes(b) -> bool:
             return False
     return len(b) > 512
 
-# 汇总第 3 页（. Atmos）所有可用音效缓存（兼容按提示词与按镜号索引）
+# 仅从第 3 页当前最新内存缓存构建映射（兼容 [本地物理声学合成] 前缀）
 sfx_by_prompt = {}
-for _src_dict in (_store.get("sfx_cache", {}), _store.get("sfx_final_cache", {}), sfx_cache, sfx_final_cache):
+for _src_dict in (sfx_cache, sfx_final_cache):
     if isinstance(_src_dict, dict):
         for _v in _src_dict.values():
             _b = _extract_audio_bytes(_v)
@@ -1279,7 +1288,7 @@ for idx, row in enumerate(records):
     if str(row.get("配音文字", "")).strip() and not has_voi:
         missing_voice.append(seq)
 
-    # 直接按表格【片段时长】定长，避免空配音占位时长把第 7 镜截成一闪而过
+    # 严格按表格【片段时长】定长
     try:
         _sheet_dur = float(str(row.get("片段时长", "")).strip())
     except (ValueError, TypeError):
@@ -1294,18 +1303,12 @@ for idx, row in enumerate(records):
 
     v_bytes = voi_item["bytes"] if has_voi else create_silent_wav(dur)
 
-    # 逐镜核查第 3 页环境音（兼容 [本地物理声学合成] 前缀与序号索引）
+    # 严格只核对第 3 页当前最新环境音（不读任何磁盘旧备份）
     sfx_prompt = str(row.get("背景音", "")).strip()
     valid_sfx_bytes = None
     cand_bytes = None
 
-    # 1. 优先按分镜序号 idx 直接核查第 3 页缓存
-    idx_item = (
-        sfx_final_cache.get(idx)
-        or sfx_cache.get(idx)
-        or _store.get("sfx_final_cache", {}).get(idx)
-        or _store.get("sfx_cache", {}).get(idx)
-    )
+    idx_item = sfx_final_cache.get(idx) or sfx_cache.get(idx)
     idx_bytes = _extract_audio_bytes(idx_item)
     if _is_valid_audio_bytes(idx_bytes):
         item_prompt = str(idx_item.get("prompt", "")).strip() if isinstance(idx_item, dict) else ""
@@ -1313,21 +1316,11 @@ for idx, row in enumerate(records):
         if not sfx_prompt or not clean_item_prompt or clean_item_prompt == sfx_prompt or sfx_prompt in item_prompt:
             cand_bytes = idx_bytes
 
-    # 2. 若序号未命中，按提示词匹配内存或磁盘备份
     if not _is_valid_audio_bytes(cand_bytes) and sfx_prompt and sfx_prompt.lower() != "none":
         cand_bytes = sfx_by_prompt.get(sfx_prompt)
-        disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
-        if not _is_valid_audio_bytes(cand_bytes) and os.path.exists(disk_file):
-            with open(disk_file, "rb") as _df:
-                cand_bytes = _df.read()
 
-    # 3. 统一赋值并落盘（修复原代码缩进错位）
     if _is_valid_audio_bytes(cand_bytes):
         valid_sfx_bytes = cand_bytes
-        if sfx_prompt and sfx_prompt.lower() != "none":
-            disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
-            with open(disk_file, "wb") as _df:
-                _df.write(valid_sfx_bytes)
     elif sfx_prompt and sfx_prompt.lower() != "none":
         missing_sfx.append(seq)
 

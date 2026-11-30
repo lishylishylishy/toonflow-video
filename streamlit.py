@@ -704,7 +704,56 @@ def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: st
         st.session_state["px_video_cache"].pop(idx, None)
         _save_bg_disk(idx, raw_bg)
         _save_vid_disk(idx, None)
-        
+
+# ⬆️ 手动上传图片视频
+
+def _extract_first_frame_png(video_bytes: bytes) -> bytes | None:
+    """用 ffmpeg 截取上传视频的第 1 帧作为静态预览底图"""
+    in_path = out_path = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as fin:
+            fin.write(video_bytes)
+            in_path = fin.name
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as fout:
+            out_path = fout.name
+        cmd = [
+            "ffmpeg", "-y", "-i", in_path,
+            "-frames:v", "1", "-f", "image2", out_path
+        ]
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+            with open(out_path, "rb") as f:
+                return f.read()
+        return None
+    finally:
+        for p in (in_path, out_path):
+            if p and os.path.exists(p):
+                os.remove(p)
+
+
+def apply_uploaded_scene_media(idx: int, updated_row: dict, uploaded_file, target_size: tuple[int, int]):
+    """将本地上传的图片或视频写入缓存和磁盘，并立即生成合成预览"""
+    raw_bytes = uploaded_file.getvalue()
+    fname = uploaded_file.name.lower()
+
+    if fname.endswith((".mp4", ".mov", ".webm", ".mkv")):
+        # 上传视频：存入视频缓存，抽第 1 帧做背景预览图（供叠加文字/图表和微动工坊用）
+        st.session_state["px_video_cache"][idx] = raw_bytes
+        _save_vid_disk(idx, raw_bytes)
+        frame_bytes = _extract_first_frame_png(raw_bytes)
+        st.session_state["bg_raw_cache"][idx] = frame_bytes
+        _save_bg_disk(idx, frame_bytes)
+        st.session_state["visual_cache"][idx] = compose_motion_frame(updated_row, frame_bytes, target_size)
+    else:
+        # 上传图片：统一转为标准 PNG 避免透明通道/CMYK 兼容问题，并清空该镜旧视频
+        buf = BytesIO()
+        Image.open(BytesIO(raw_bytes)).convert("RGB").save(buf, format="PNG")
+        img_bytes = buf.getvalue()
+        st.session_state["bg_raw_cache"][idx] = img_bytes
+        st.session_state["px_video_cache"].pop(idx, None)
+        _save_bg_disk(idx, img_bytes)
+        _save_vid_disk(idx, None)
+        st.session_state["visual_cache"][idx] = compose_motion_frame(updated_row, img_bytes, target_size)       
 # 图片动画===================================================================
 def _bilinear_sample(img_f: np.ndarray, sx: np.ndarray, sy: np.ndarray) -> np.ndarray:
     """纯 NumPy 双线性插值采样（抗锯齿、零额外依赖）"""
@@ -1115,7 +1164,7 @@ try:
             desc = str(row.get("片段", "")).strip()
             has_img = idx in st.session_state["visual_cache"]
             has_vid = idx in st.session_state["px_video_cache"]
-            badge = "🎬 已加载Pexels视频" if has_vid else ("✅ 已生成画面预览" if has_img else "⚪ 待生成素材")
+            badge = "🎬 已加载素材" if has_vid else ("✅ 已生成画面预览" if has_img else "⚪ 待生成素材")
 
             with st.expander(f"🎞️ 镜头 {seq} ｜ {desc} ｜ {badge}", expanded=True):
                 col_prev, col_ctrl = st.columns([1.3, 1.7])
@@ -1301,7 +1350,32 @@ try:
                                 updated_row, st.session_state["bg_raw_cache"].get(idx), target_size
                             )
                             st.rerun()
-
+                    with st.expander("📤 手动上传本地图片 / 视频替换本镜背景", expanded=False):
+                        uploaded_media = st.file_uploader(
+                            "支持 PNG/JPG/WEBP 图片或 MP4/MOV/WEBM 视频（建议 30MB 以内）",
+                            type=["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm"],
+                            key=f"custom_upload_{idx}",
+                        )
+                        if uploaded_media is not None:
+                            file_sig = f"{uploaded_media.name}_{uploaded_media.size}"
+                            if st.session_state.get(f"_upload_sig_{idx}") != file_sig:
+                                with st.spinner(f"正在导入镜头 {seq} 的自定义素材..."):
+                                    try:
+                                        updated_row = {
+                                            "背景提示词": new_bg,
+                                            "图表类型": new_ct,
+                                            "图表数据": new_cd,
+                                            "出场人物": new_ch,
+                                            "人物位置": new_pos,
+                                            "标题文字": new_title,
+                                        }
+                                        apply_uploaded_scene_media(idx, updated_row, uploaded_media, target_size)
+                                        st.session_state[f"_upload_sig_{idx}"] = file_sig
+                                        st.rerun()
+                                    except Exception as e:
+                                        st.error(f"导入失败：{e}")
+                        else:
+                            st.session_state.pop(f"_upload_sig_{idx}", None)
         if len(st.session_state["visual_cache"]) == len(motion_records):
             st.success("🎉 所有分镜画面与视频素材已全部缓存就绪！请前往左侧边栏 **`voice`** 页面生成配音。")
     else:

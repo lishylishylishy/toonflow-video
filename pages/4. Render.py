@@ -864,14 +864,14 @@ def render_full_video(
                 vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 vf_chains.append(
                     f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={w}:{h},eq=brightness=-0.22:contrast=1.05,fps={fps}[bg0]"
+                    f"crop={w}:{h},fps={fps}[bg0]"
                 )
             else:
                 bg_img_path = os.path.join(tmpdir, f"bg_{i}.jpg")
                 if sc.get("raw_bg_bytes"):
                     raw_im = Image.open(BytesIO(sc["raw_bg_bytes"])).convert("RGB")
                     im = ImageOps.fit(raw_im, (w, h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-                    ImageEnhance.Brightness(im).enhance(0.52).save(bg_img_path, format="JPEG", quality=96)
+                    ImageEnhance.Brightness(im).enhance(1.00).save(bg_img_path, format="JPEG", quality=96)
                 else:
                     im = Image.new("RGB", (w, h), (15, 20, 28))
                     d_bg = ImageDraw.Draw(im)

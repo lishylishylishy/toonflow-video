@@ -1127,6 +1127,12 @@ with col_title:
 with col_refresh:
     st.write("")
     if st.button("🔄 刷新最新素材", help="重新读取第 1~3 页最新缓存的图片、视频、配音和音效", use_container_width=True):
+        for _ck in _CACHE_DICT_KEYS:
+            _s1 = _store.get(_ck) if isinstance(_store.get(_ck), dict) else {}
+            _s2 = st.session_state.get(_ck) if isinstance(st.session_state.get(_ck), dict) else {}
+            _merged = {**_s1, **_s2}
+            _store[_ck] = _merged
+            st.session_state[_ck] = _merged
         gc.collect()
         st.toast("✅ 已同步第 1~3 页最新素材缓存")
         st.rerun()
@@ -1223,6 +1229,9 @@ for _src_dict in (_store.get("sfx_cache", {}), _store.get("sfx_final_cache", {})
                 _p = str(_v.get("prompt", "")).strip()
                 if _p:
                     sfx_by_prompt[_p] = _b
+                    _clean_p = re.sub(r"^\[.*?\]\s*", "", _p).strip()
+                    if _clean_p:
+                        sfx_by_prompt[_clean_p] = _b
 
 ready_scenes = []
 missing_visual = []
@@ -1270,50 +1279,56 @@ for idx, row in enumerate(records):
     if str(row.get("配音文字", "")).strip() and not has_voi:
         missing_voice.append(seq)
 
-    if has_voi:
-        dur = voi_dur
-        v_bytes = voi_item["bytes"]
-    else:
-        try:
-            dur = float(row.get("片段时长", 5.0))
-        except (ValueError, TypeError):
-            dur = 5.0
-        dur = max(1.0, dur)
-        v_bytes = create_silent_wav(dur)
+    # 直接按表格【片段时长】定长，避免空配音占位时长把第 7 镜截成一闪而过
+    try:
+        _sheet_dur = float(str(row.get("片段时长", "")).strip())
+    except (ValueError, TypeError):
+        _sheet_dur = 0.0
 
-    # 逐镜核查第 3 页环境音（不跳过空白行，确保 9 镜全部检查）
+    if _sheet_dur > 0:
+        dur = _sheet_dur
+    elif has_voi:
+        dur = voi_dur
+    else:
+        dur = 5.0
+
+    v_bytes = voi_item["bytes"] if has_voi else create_silent_wav(dur)
+
+    # 逐镜核查第 3 页环境音（兼容 [本地物理声学合成] 前缀与序号索引）
     sfx_prompt = str(row.get("背景音", "")).strip()
     valid_sfx_bytes = None
     cand_bytes = None
 
-    # 1. 优先按提示词精准匹配内存或磁盘备份
-    if sfx_prompt and sfx_prompt.lower() != "none":
+    # 1. 优先按分镜序号 idx 直接核查第 3 页缓存
+    idx_item = (
+        sfx_final_cache.get(idx)
+        or sfx_cache.get(idx)
+        or _store.get("sfx_final_cache", {}).get(idx)
+        or _store.get("sfx_cache", {}).get(idx)
+    )
+    idx_bytes = _extract_audio_bytes(idx_item)
+    if _is_valid_audio_bytes(idx_bytes):
+        item_prompt = str(idx_item.get("prompt", "")).strip() if isinstance(idx_item, dict) else ""
+        clean_item_prompt = re.sub(r"^\[.*?\]\s*", "", item_prompt).strip()
+        if not sfx_prompt or not clean_item_prompt or clean_item_prompt == sfx_prompt or sfx_prompt in item_prompt:
+            cand_bytes = idx_bytes
+
+    # 2. 若序号未命中，按提示词匹配内存或磁盘备份
+    if not _is_valid_audio_bytes(cand_bytes) and sfx_prompt and sfx_prompt.lower() != "none":
         cand_bytes = sfx_by_prompt.get(sfx_prompt)
         disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
         if not _is_valid_audio_bytes(cand_bytes) and os.path.exists(disk_file):
             with open(disk_file, "rb") as _df:
                 cand_bytes = _df.read()
 
-    # 2. 按分镜序号 idx 直接核查第 3 页缓存（兼容第 3 页手动修改声学提示词后的音频）
-    if not _is_valid_audio_bytes(cand_bytes):
-        idx_item = (
-            sfx_final_cache.get(idx)
-            or sfx_cache.get(idx)
-            or _store.get("sfx_final_cache", {}).get(idx)
-            or _store.get("sfx_cache", {}).get(idx)
-        )
-        idx_bytes = _extract_audio_bytes(idx_item)
-        if _is_valid_audio_bytes(idx_bytes):
-            item_prompt = str(idx_item.get("prompt", "")).strip() if isinstance(idx_item, dict) else ""
-            if not sfx_prompt or not item_prompt or item_prompt == sfx_prompt:
-                cand_bytes = idx_bytes
-        if _is_valid_audio_bytes(cand_bytes):
-            valid_sfx_bytes = cand_bytes
-            if sfx_prompt and sfx_prompt.lower() != "none":
-                disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
-                with open(disk_file, "wb") as _df:
-                    _df.write(valid_sfx_bytes)                
-    else:
+    # 3. 统一赋值并落盘（修复原代码缩进错位）
+    if _is_valid_audio_bytes(cand_bytes):
+        valid_sfx_bytes = cand_bytes
+        if sfx_prompt and sfx_prompt.lower() != "none":
+            disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
+            with open(disk_file, "wb") as _df:
+                _df.write(valid_sfx_bytes)
+    elif sfx_prompt and sfx_prompt.lower() != "none":
         missing_sfx.append(seq)
 
     ready_scenes.append({

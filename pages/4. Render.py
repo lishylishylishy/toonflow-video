@@ -188,14 +188,23 @@ _CACHE_DICT_KEYS = (
     "bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache",
     "audio_cache", "voice_cache", "sfx_cache", "sfx_final_cache",
 )
-for _k, _v in _store.items():
-    if _k in _CACHE_DICT_KEYS:
-        _ss_val = st.session_state.get(_k)
-        if isinstance(_ss_val, dict) and _ss_val:
-            _v.update(_ss_val)
-        st.session_state[_k] = _v
-    elif _k not in st.session_state:
-        st.session_state[_k] = _v
+_P1_KEYS = ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache")
+_has_p1_in_ss = bool(st.session_state.get("bg_raw_cache") or st.session_state.get("visual_cache"))
+
+for _k in _CACHE_DICT_KEYS:
+    _ss_val = st.session_state.get(_k)
+    _st_val = _store.get(_k)
+    if isinstance(_ss_val, dict):
+        # 直接引用第 1~3 页的真实缓存对象，不再复制副本 # 第 1~3 页新增/换图/删视频时，第 4 页实时同步且零额外内存开销
+        if _ss_val or not _st_val or (_k in _P1_KEYS and _has_p1_in_ss):
+            _store[_k] = _ss_val
+    if isinstance(_store.get(_k), dict):
+        st.session_state[_k] = _store[_k]
+
+if st.session_state.get("script_data"):
+    _store["script_data"] = st.session_state["script_data"]
+elif _store.get("script_data"):
+    st.session_state["script_data"] = _store["script_data"]
 
 
 def get_config(keys, default=""):
@@ -1092,13 +1101,19 @@ def render_full_video(
 # ==============================================================================
 import hashlib
 
-col_title, col_sync = st.columns([4, 1])
+col_title, col_refresh, col_sync = st.columns([3.2, 1, 1])
 with col_title:
     st.title("🎞️ 全自动视频合成中心（成片渲染）")
     st.caption("自动整合第 1 页视觉画面/实拍视频、第 2 页精确配音、第 3 页环境音效与自动字幕，一键输出 1080p 高清 MP4。")
+with col_refresh:
+    st.write("")
+    if st.button("🔄 刷新最新素材", help="重新读取第 1~3 页最新缓存的图片、视频、配音和音效", use_container_width=True):
+        gc.collect()
+        st.toast("✅ 已同步第 1~3 页最新素材缓存")
+        st.rerun()
 with col_sync:
     st.write("")
-    if st.button("🔄 抓取最新表格", help="从 Google 表格同步最新增删改，并按【序号】自动重排已生成的图文和音频，不丢失任何缓存", use_container_width=True):
+    if st.button("📥 抓取最新表格", help="从 Google 表格同步最新增删改，并按【序号】自动重排已生成的图文和音频，不丢失任何缓存", use_container_width=True):
         try:
             with st.spinner("正在同步表格并按序号重排素材标签..."):
                 sync_sheet_and_retag_caches()
@@ -1268,14 +1283,12 @@ for idx, row in enumerate(records):
             item_prompt = str(idx_item.get("prompt", "")).strip() if isinstance(idx_item, dict) else ""
             if not sfx_prompt or not item_prompt or item_prompt == sfx_prompt:
                 cand_bytes = idx_bytes
-
-    if _is_valid_audio_bytes(cand_bytes):
-        valid_sfx_bytes = cand_bytes
-        if sfx_prompt and sfx_prompt.lower() != "none":
-            disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
-            with open(disk_file, "wb") as _df:
-                _df.write(valid_sfx_bytes)
-        _store.setdefault("sfx_cache", {})[idx] = {"bytes": valid_sfx_bytes, "prompt": sfx_prompt}
+        if _is_valid_audio_bytes(cand_bytes):
+            valid_sfx_bytes = cand_bytes
+            if sfx_prompt and sfx_prompt.lower() != "none":
+                disk_file = os.path.join(sfx_disk_dir, f"{hashlib.md5(sfx_prompt.encode('utf-8')).hexdigest()}.wav")
+                with open(disk_file, "wb") as _df:
+                    _df.write(valid_sfx_bytes)                
     else:
         missing_sfx.append(seq)
 
@@ -1307,7 +1320,17 @@ if missing_voice:
     st.warning(f"⚠️ 镜头 {', '.join(missing_voice)} 尚未在第二页生成配音（合成时将暂用静音填充）。")
 if missing_sfx:
     st.warning(f"⚠️ 镜头 {', '.join(missing_sfx)} 尚未在第三页生成环境音（合成时该镜将无环境底噪）。")
-
+# 可折叠框——渲染前画面核对
+with st.expander("👀 核对第 4 页实际将要渲染的每镜底层素材（展开检查是否为最新）", expanded=False):
+    chk_cols = st.columns(4)
+    for _ci, _sc in enumerate(ready_scenes):
+        with chk_cols[_ci % 4]:
+            _tag = "🎬 动态视频" if _sc.get("px_video_bytes") else ("🖼️ 静态图" if _sc.get("raw_bg_bytes") else "⬛ 暗色网格")
+            st.caption(f"镜头 {_sc['seq']} ｜ {_tag}")
+            if _sc.get("raw_bg_bytes"):
+                st.image(_sc["raw_bg_bytes"], use_container_width=True)
+            elif _sc.get("visual_bytes"):
+                st.image(_sc["visual_bytes"], use_container_width=True)
 # 2. 成片渲染参数配置
 st.markdown("---")
 st.markdown("### 2. 后期包装与混音参数")
@@ -1337,13 +1360,6 @@ if st.button("🚀 一键合成最终高清 MP4 视频成片", type="primary", u
     prog = st.progress(0)
     stat = st.empty()
     try:
-        old_path = _store.get("final_rendered_mp4")
-        if isinstance(old_path, str) and os.path.exists(old_path):
-            try:
-                os.remove(old_path)
-            except Exception:
-                pass
-        _store["final_rendered_mp4"] = None
         gc.collect()
         bgm_data = bgm_file.read() if bgm_file else None
         mp4_path = render_full_video(
@@ -1357,13 +1373,35 @@ if st.button("🚀 一键合成最终高清 MP4 视频成片", type="primary", u
             progress_bar=prog,
             status_box=stat,
         )
+        # 新视频渲染成功后再删掉所有旧成片，确保磁盘只留最新 1 份且失败不丢旧版
+        export_dir = os.path.dirname(mp4_path)
+        for fname in os.listdir(export_dir):
+            fpath = os.path.join(export_dir, fname)
+            if fname.startswith("final_video_") and fname.endswith(".mp4") and os.path.abspath(fpath) != os.path.abspath(mp4_path):
+                try:
+                    os.remove(fpath)
+                except OSError:
+                    pass
         _store["final_rendered_mp4"] = mp4_path
-        stat.success("🎉 1080p 高清视频成片渲染成功！可在下方直接预览播放或下载。")
+        stat.success("🎉 1080p 高清视频成片渲染成功！已自动替换旧成片。")
     except Exception as e:
         st.error(f"合成失败：{e}")
 
-# 4. 成片预览与下载（流式读取磁盘文件，20 分钟长视频不占 1GB 内存且刷新保留）
+# 4. 成片预览与下载（刷新网页自动找回最新成片，不占 1GB 内存）
 saved_video = _store.get("final_rendered_mp4")
+if not (isinstance(saved_video, str) and os.path.exists(saved_video)):
+    export_dir = os.path.join(tempfile.gettempdir(), "toonflow_exports")
+    if os.path.isdir(export_dir):
+        mp4_files = [
+            os.path.join(export_dir, f)
+            for f in os.listdir(export_dir)
+            if f.startswith("final_video_") and f.endswith(".mp4")
+        ]
+        if mp4_files:
+            mp4_files.sort(key=os.path.getmtime, reverse=True)
+            saved_video = mp4_files[0]
+            _store["final_rendered_mp4"] = saved_video
+
 if saved_video and (isinstance(saved_video, bytes) or os.path.exists(saved_video)):
     st.markdown("### 3. 成片预览与导出")
     st.video(saved_video)
@@ -1372,7 +1410,7 @@ if saved_video and (isinstance(saved_video, bytes) or os.path.exists(saved_video
             st.download_button(
                 label="⬇️ 下载最终 1080p 高清 MP4 视频成片",
                 data=_vf,
-                file_name=f"Auto_Motion_1080p_{int(time.time())}.mp4",
+                file_name=os.path.basename(saved_video),
                 mime="video/mp4",
                 type="primary",
                 use_container_width=True,

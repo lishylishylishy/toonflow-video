@@ -1127,26 +1127,31 @@ with col_sync:
         try:
             with st.spinner("正在同步表格并按序号重排素材标签..."):
                 sync_sheet_and_retag_caches()
+                st.session_state["_p4_sheet_synced"] = True
             st.rerun()
         except Exception as e:
             st.error(f"同步失败：{e}")
 
-records = st.session_state.get("script_data") or _store.get("script_data") or []
-if not records:
+# 首次进入第四页时自动同步一次最新表格（按序号重排标签，不会清空已生成的图/视频/音频）
+if not st.session_state.get("_p4_sheet_synced"):
     try:
         records = sync_sheet_and_retag_caches()
+        st.session_state["_p4_sheet_synced"] = True
     except Exception as e:
-        st.error(f"未能加载分镜数据，请先在第一页解析草稿：{e}")
+        records = st.session_state.get("script_data") or _store.get("script_data") or []
+        st.warning(f"自动同步表格失败，暂用本地缓存：{e}")
+else:
+    records = st.session_state.get("script_data") or _store.get("script_data") or []
 
 if not records:
     st.warning("当前暂无分镜数据，请先完成前面步骤。")
     st.stop()
 
-bg_raw_cache = st.session_state.get("bg_raw_cache", {})
-visual_cache = st.session_state.get("visual_cache", {})
-px_video_cache = st.session_state.get("px_video_cache", {})
-sfx_final_cache = st.session_state.get("sfx_final_cache", {})
-sfx_cache = st.session_state.get("sfx_cache", {})
+bg_raw_cache = st.session_state.get("bg_raw_cache") or _store.get("bg_raw_cache") or {}
+visual_cache = st.session_state.get("visual_cache") or _store.get("visual_cache") or {}
+px_video_cache = st.session_state.get("px_video_cache") or _store.get("px_video_cache") or {}
+sfx_final_cache = st.session_state.get("sfx_final_cache") or _store.get("sfx_final_cache") or {}
+sfx_cache = st.session_state.get("sfx_cache") or _store.get("sfx_cache") or {}
 
 voice_cache = dict(st.session_state.get("voice_cache", {}))
 if not voice_cache and st.session_state.get("audio_cache"):

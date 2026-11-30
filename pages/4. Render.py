@@ -663,7 +663,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts], COLOR_THEME_PRIMARY, width=max(3, int(h * 0.004)))
                 lbuf = BytesIO()
                 line_c.save(lbuf, format="PNG")
-                layers.append({"png": lbuf.getvalue(), "start": 0.50, "dir": "right", "cue": None})
+                layers.append({"png": lbuf.getvalue(), "start": 0.65 + usable_span, "dir": "right", "cue": None})
 
                 for i, (px, py, label, disp_v, raw_v) in enumerate(pts):
                     c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -693,7 +693,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     buf = BytesIO()
                     c.save(buf, format="PNG")
                     t_start = 0.6 + (i * (usable_span / count))
-                    layers.append({"png": buf.getvalue(), "start": t_start, "dir": "up", "cue": "pop"})
+                    layers.append({"png": buf.getvalue(), "start": t_start, "role": "bar", "anchor_y": area_bottom, "cue": "pop"})
 
     return layers
 
@@ -944,6 +944,16 @@ def render_full_video(
                     vf_chains.append(
                         f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='0':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
+                elif lyr.get("role") == "bar":
+                    bar_bottom = lyr.get("anchor_y", anchor_y)
+                    sy_expr = f"if(between({dt},0,{snap:.3f}),0.05+0.95*(1-pow(1-{p},3)),1)"
+                    scaled_pad = f"fgs{v_in_idx}"
+                    vf_chains.append(
+                        f"[{v_in_idx}:v]scale=w=iw:h='max(16,trunc(ih*({sy_expr})/2)*2)':eval=frame[{scaled_pad}]"
+                    )
+                    vf_chains.append(
+                        f"[{prev_pad}][{scaled_pad}]overlay=x='0':y='{bar_bottom}*(1-({sy_expr}))':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                    )    
                 elif lyr.get("role") == "character":
                     c_snap = max(0.20, float(globals().get("CHAR_ANIM_SPEED", 0.55)))
                     c_dt = f"(t-{t0:.2f})"

@@ -867,14 +867,20 @@ def render_full_video(
             vf_chains = []
 
             if sc.get("px_video_bytes"):
-                raw_vid_path = os.path.join(tmpdir, f"px_{i}.mp4")
+                raw_vid_path = os.path.join(tmpdir, f"px_raw_{i}.mp4")
+                norm_vid_path = os.path.join(tmpdir, f"px_norm_{i}.mp4")
                 with open(raw_vid_path, "wb") as f:
                     f.write(sc["px_video_bytes"])
-                vid_inputs.extend(["-fflags", "+genpts", "-stream_loop", "-1", "-i", raw_vid_path])
-                vf_chains.append(
-                    f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={w}:{h},fps={fps},setsar=1,format=yuv420p,setpts=PTS-STARTPTS[bg0]"
-                )
+                run_ffmpeg([
+                    "ffmpeg", "-y", "-stream_loop", "-1", "-i", raw_vid_path,
+                    "-an", "-vf",
+                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={fps},setsar=1,format=yuv420p",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-threads", "2",
+                    "-t", f"{dur:.3f}",
+                    norm_vid_path,
+                ])
+                vid_inputs.extend(["-i", norm_vid_path])
+                vf_chains.append("[0:v]null[bg0]")
             else:
                 bg_img_path = os.path.join(tmpdir, f"bg_{i}.jpg")
                 if sc.get("raw_bg_bytes"):

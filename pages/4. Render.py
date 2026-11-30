@@ -1390,8 +1390,8 @@ with c_set2:
     enable_sub = st.checkbox("自动切分并烧录中文字幕", value=True)
     sfx_vol = st.slider("环境音/动效音量", min_value=0.0, max_value=1.0, value=DEFAULT_SFX_VOLUME, step=0.05)
 with c_set3:
-    bgm_file = st.file_uploader("可选：上传全局背景轻音乐 (MP3/WAV)", type=["mp3", "wav", "m4a"])
-    bgm_vol = st.slider("背景音乐 (BGM) 音量", min_value=0.0, max_value=0.5, value=DEFAULT_BGM_VOLUME, step=0.02)
+    bgm_file = st.file_uploader("可选：全局BGM(MP3/WAV)", type=["mp3", "wav", "m4a"])
+    bgm_vol = st.slider("视频/BGM音量", min_value=0.0, max_value=0.5, value=DEFAULT_BGM_VOLUME, step=0.02)
 
 # 3. 一键合成成片
 st.markdown("---")

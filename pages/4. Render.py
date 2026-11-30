@@ -861,26 +861,21 @@ def render_full_video(
                 mixed_audio_path,
             ])
 
-            # 3. 渲染底层干净背景 + 叠加 0.18s 果决弹出前景图层
+# 3. 渲染底层干净背景 + 叠加 0.18s 果决弹出前景图层
             clip_out = os.path.join(tmpdir, f"clip_{i}.mp4")
             vid_inputs = []
             vf_chains = []
 
             if sc.get("px_video_bytes"):
-                raw_vid_path = os.path.join(tmpdir, f"px_raw_{i}.mp4")
-                norm_vid_path = os.path.join(tmpdir, f"px_norm_{i}.mp4")
-                with open(raw_vid_path, "wb") as f:
-                    f.write(sc["px_video_bytes"])
-                run_ffmpeg([
-                    "ffmpeg", "-y", "-stream_loop", "-1", "-i", raw_vid_path,
-                    "-an", "-vf",
-                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h},fps={fps},setsar=1,format=yuv420p",
-                    "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-threads", "2",
-                    "-t", f"{dur:.3f}",
-                    norm_vid_path,
-                ])
-                vid_inputs.extend(["-i", norm_vid_path])
-                vf_chains.append("[0:v]null[bg0]")
+                raw_vid_path = os.path.join(tmpdir, f"px_{i}.mp4")
+                if not os.path.exists(raw_vid_path):
+                    with open(raw_vid_path, "wb") as f:
+                        f.write(sc["px_video_bytes"])
+                vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
+                vf_chains.append(
+                    f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"crop={w}:{h},fps={fps},setsar=1,format=yuv420p,setpts=PTS-STARTPTS[bg0]"
+                )
             else:
                 bg_img_path = os.path.join(tmpdir, f"bg_{i}.jpg")
                 if sc.get("raw_bg_bytes"):
@@ -917,7 +912,6 @@ def render_full_video(
 
                 is_gif = bool(lyr.get("gif_path"))
                 if is_gif:
-                    # 动态 GIF：使用 -ignore_loop 0 循环播放原动图帧，避免占用全屏透明画布内存
                     vid_inputs.extend(["-ignore_loop", "0", "-i", lyr["gif_path"]])
                     gx, gy, gw, gh = lyr["gif_box"]
                     cx = gx + gw / 2.0
@@ -943,23 +937,25 @@ def render_full_video(
                     t_snap = 0.22
                     y_expr = f"if(between({dt},0,{t_snap:.2f}),{int(h*0.04)}*pow(1-({dt}/{t_snap:.2f}),3),0)"
                     vf_chains.append(
-                        f"[{prev_pad}][{v_in_idx}:v]overlay=x='0':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                        f"[{v_in_idx}:v]format=rgba[fga{v_in_idx}];"
+                        f"[{prev_pad}][fga{v_in_idx}]overlay=x='0':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
                 elif lyr.get("dir") == "right":
                     x_expr = f"if(between({dt},0,{snap:.3f}),-{int(w*0.045)}*pow(1-{p},3),0)"
                     vf_chains.append(
-                        f"[{prev_pad}][{v_in_idx}:v]overlay=x='{x_expr}':y='0':enable='gte(t,{t0:.2f})'[{next_pad}]"
+                        f"[{v_in_idx}:v]format=rgba[fga{v_in_idx}];"
+                        f"[{prev_pad}][fga{v_in_idx}]overlay=x='{x_expr}':y='0':enable='gte(t,{t0:.2f})'[{next_pad}]"
                     )
                 elif lyr.get("role") == "bar":
                     bar_bottom = lyr.get("anchor_y", anchor_y)
                     sy_expr = f"if(between({dt},0,{snap:.3f}),0.05+0.95*(1-pow(1-{p},3)),1)"
                     scaled_pad = f"fgs{v_in_idx}"
                     vf_chains.append(
-                        f"[{v_in_idx}:v]scale=w=iw:h='max(16,trunc(ih*({sy_expr})/2)*2)':eval=frame[{scaled_pad}]"
+                        f"[{v_in_idx}:v]format=rgba,scale=w=iw:h='max(16,trunc(ih*({sy_expr})/2)*2)':eval=frame[{scaled_pad}]"
                     )
                     vf_chains.append(
                         f"[{prev_pad}][{scaled_pad}]overlay=x='0':y='{bar_bottom}*(1-({sy_expr}))':enable='gte(t,{t0:.2f})'[{next_pad}]"
-                    )    
+                    )
                 elif lyr.get("role") == "character":
                     c_snap = max(0.20, float(globals().get("CHAR_ANIM_SPEED", 0.55)))
                     c_dt = f"(t-{t0:.2f})"
@@ -974,7 +970,6 @@ def render_full_video(
 
                     scaled_pad = f"fgs{v_in_idx}"
                     if is_gif:
-                        # GIF 按目标宽高 gw, gh 进行等比缩放 + 弹性形变，并锚定在 (gx, anchor_y)
                         x_expr = f"{gx}+({gw}/2.0)*(1-({c_sx}))+if(between({c_dt},0,{c_snap:.3f}),{c_wobble},0)"
                         y_expr = f"{anchor_y}-{gh}*({c_sy})"
                         vf_chains.append(
@@ -985,7 +980,7 @@ def render_full_video(
                         x_expr = f"{cx:.1f}*(1-({c_sx}))+if(between({c_dt},0,{c_snap:.3f}),{c_wobble},0)"
                         y_expr = f"{anchor_y}*(1-({c_sy}))"
                         vf_chains.append(
-                            f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({c_sx})/2)*2)':h='max(16,trunc(ih*({c_sy})/2)*2)':eval=frame[{scaled_pad}]"
+                            f"[{v_in_idx}:v]format=rgba,scale=w='max(16,trunc(iw*({c_sx})/2)*2)':h='max(16,trunc(ih*({c_sy})/2)*2)':eval=frame[{scaled_pad}]"
                         )
 
                     vf_chains.append(
@@ -1006,7 +1001,7 @@ def render_full_video(
 
                     scaled_pad = f"fgs{v_in_idx}"
                     vf_chains.append(
-                        f"[{v_in_idx}:v]scale=w='max(16,trunc(iw*({sx_expr})/2)*2)':h='max(16,trunc(ih*({sy_expr})/2)*2)':eval=frame[{scaled_pad}]"
+                        f"[{v_in_idx}:v]format=rgba,scale=w='max(16,trunc(iw*({sx_expr})/2)*2)':h='max(16,trunc(ih*({sy_expr})/2)*2)':eval=frame[{scaled_pad}]"
                     )
                     vf_chains.append(
                         f"[{prev_pad}][{scaled_pad}]overlay=x='{x_expr}':y='{y_expr}':enable='gte(t,{t0:.2f})'[{next_pad}]"

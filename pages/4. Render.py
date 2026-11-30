@@ -786,7 +786,7 @@ def render_full_video(
             # 1. 生成当前镜头的依次出场前景图层
             fg_layers = build_animated_fg_layers(sc["row"], (w, h), duration=dur)
 
-            # 2. 准备本镜音轨（人声 + 表格背景音 + 卡片弹出卡点音效）
+# 2. 准备本镜音轨（人声 + 表格背景音 + 卡片弹出卡点音效 + 实拍视频原声）
             voice_path = os.path.join(tmpdir, f"voice_{i}.wav")
             with open(voice_path, "wb") as f:
                 f.write(sc["voice_bytes"])
@@ -820,6 +820,25 @@ def render_full_video(
                     )
                     mix_labels.append(f"[c{in_idx}]")
                     in_idx += 1
+
+            # 👇检测实拍视频是否自带音轨，有则按 bgm_volume（默认 DEFAULT_BGM_VOLUME）混入 ===
+            if sc.get("px_video_bytes"):
+                raw_vid_path = os.path.join(tmpdir, f"px_{i}.mp4")
+                with open(raw_vid_path, "wb") as f:
+                    f.write(sc["px_video_bytes"])
+
+                probe = subprocess.run(
+                    ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_type", "-of", "csv=p=0", raw_vid_path],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                )
+                if "audio" in probe.stdout:
+                    audio_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
+                    filter_parts.append(
+                        f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,volume={bgm_volume}[pxa{in_idx}]"
+                    )
+                    mix_labels.append(f"[pxa{in_idx}]")
+                    in_idx += 1
+            # 👆 === 实拍视频部分结束 ===
 
             filter_parts.append(
                 f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"

@@ -1427,12 +1427,11 @@ try:
                     new_title = st.text_input("屏幕标题文字（支持 | 分行和 [关键词] 高亮）", value=str(row.get("标题文字", "")), key=f"edit_title_{idx}")
                     st.caption(f"🎙️ 对应旁白：{row.get('配音文字', '')}")
 
-                #    with b_regen_all:
-                     btn_label = "🔄 换一个背景" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 AI 重绘背景"
-                     if st.button(btn_label, key=f"regen_bg_{idx}", use_container_width=True):
+                    btn_label = "🔄 换一个背景" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 AI 重绘背景"
+                    if st.button(btn_label, key=f"regen_bg_{idx}", use_container_width=True):
                         with st.spinner(f"正在更新镜头 {seq} 的底层素材..."):
                             try:
-                # 强制从 session_state 读取最新编辑值，彻底避开组件渲染顺序问题
+                                # 强制从 session_state 读取最新编辑值，彻底避开组件渲染顺序问题
                                 cur_bg    = st.session_state.get(f"edit_bg_{idx}",    str(row.get("背景提示词", "dark_grid")))
                                 cur_ct    = st.session_state.get(f"edit_ctype_{idx}", str(row.get("图表类型", "none")))
                                 cur_cdata = st.session_state.get(f"edit_cdata_{idx}", str(row.get("图表数据", "")))
@@ -1440,12 +1439,12 @@ try:
                                 cur_cpos  = st.session_state.get(f"edit_cpos_{idx}",  str(row.get("人物位置", "none")))
                                 cur_title = st.session_state.get(f"edit_title_{idx}", str(row.get("标题文字", "")))
 
-                # 加固偏移量计数，确保每次换一个都稳定递增
+                                # 加固偏移量计数，确保每次换一个都稳定递增
                                 st.session_state.setdefault("px_offset_map", {})
                                 next_offset = st.session_state["px_offset_map"].get(idx, 0) + 1
                                 st.session_state["px_offset_map"][idx] = next_offset
 
-                # 重新生成底层素材
+                                # 重新生成底层素材
                                 generate_single_scene_bg(
                                     idx, cur_bg, chosen_ms_model, MODELSCOPE_KEY, PEXELS_KEY, ms_size_str, px_orient_str, next_offset
                                 )
@@ -1454,7 +1453,7 @@ try:
                                     "regenerated_px_video" if cur_bg.lower().startswith(("px:", "px：")) else "regenerated_image"
                                 )
 
-                # 用最新素材+最新文字重新合成预览，强制写入缓存
+                                # 用最新素材+最新文字重新合成预览，强制写入缓存
                                 updated_row = {
                                     "背景提示词": cur_bg,
                                     "图表类型": cur_ct,

@@ -1203,26 +1203,33 @@ try:
     st.session_state["script_data"] = motion_records
     st.session_state["shared_script_df"] = pd.DataFrame(motion_records)
     _store["script_data"] = motion_records
-# 同步表格后，使用最新文字内容重新合成已有预览
-# 只更新 visual_cache，不删除或修改原始图片、视频素材
-if st.session_state.pop("_refresh_visual_after_sheet_sync", False):
-    for idx, row in enumerate(motion_records):
-        if idx in st.session_state["visual_cache"]:
-            st.session_state["visual_cache"][idx] = compose_motion_frame(
-                row,
-                st.session_state["bg_raw_cache"].get(idx),
-                target_size,
-            )
-    if motion_records:
 
+    # 同步表格后，使用最新文字内容重新合成已有预览
+    # 只更新 visual_cache，不删除或修改原始图片、视频素材
+    if st.session_state.pop("_refresh_visual_after_sheet_sync", False):
+        for idx, row in enumerate(motion_records):
+            if idx in st.session_state["visual_cache"]:
+                st.session_state["visual_cache"][idx] = compose_motion_frame(
+                    row,
+                    st.session_state["bg_raw_cache"].get(idx),
+                    target_size,
+                )
+
+    if motion_records:
         # 兼容升级前已存在的媒体缓存：按第一页原本使用的 0-based 行索引补建序号锚点。
         # 若历史表格顺序曾变化，Render 会显示“旧缓存行号映射”，需要逐镜看缩略图/指纹确认。
         _meta_now = st.session_state.setdefault("scene_cache_meta", {})
         for _idx, _row in enumerate(motion_records):
             if _idx not in _meta_now and (
-                st.session_state["bg_raw_cache"].get(_idx) or st.session_state["px_video_cache"].get(_idx)
+                st.session_state["bg_raw_cache"].get(_idx)
+                or st.session_state["px_video_cache"].get(_idx)
             ):
-                _record_scene_cache_meta(_idx, _row, _row.get("背景提示词", ""), "legacy_cache_current_row_order")
+                _record_scene_cache_meta(
+                    _idx,
+                    _row,
+                    _row.get("背景提示词", ""),
+                    "legacy_cache_current_row_order",
+                )
 
         if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的素材与合成预览", type="primary", use_container_width=True):
             progress = st.progress(0)

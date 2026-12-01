@@ -1429,7 +1429,7 @@ try:
 
                     b_regen_all, b_recomp = st.columns(2)
                     with b_regen_all:
-                        btn_label = "🔄 重搜/换一个背景视频" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 重绘 AI 背景并合成"
+                        btn_label = "🔄 换一个背景" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 AI 重绘背景"
                         if st.button(btn_label, key=f"regen_bg_{idx}", use_container_width=True):
                             with st.spinner(f"正在更新镜头 {seq} 的底层素材..."):
                                 try:
@@ -1473,31 +1473,31 @@ try:
                                 except Exception as e:
                                     st.error(f"更新素材失败：{e}")
 
-                    with b_recomp:
-                        if st.button("⚡ 仅刷新文字/图表排版", key=f"recomp_{idx}", use_container_width=True):
+#                    with b_recomp:
+#                        if st.button("⚡ 仅刷新文字/图表排版", key=f"recomp_{idx}", use_container_width=True):
         # 同样强制读 session_state 最新值
-                            cur_bg    = st.session_state.get(f"edit_bg_{idx}",    str(row.get("背景提示词", "dark_grid")))
-                            cur_ct    = st.session_state.get(f"edit_ctype_{idx}", str(row.get("图表类型", "none")))
-                            cur_cdata = st.session_state.get(f"edit_cdata_{idx}", str(row.get("图表数据", "")))
-                            cur_char  = st.session_state.get(f"edit_char_{idx}",  str(row.get("出场人物", "")))
-                            cur_cpos  = st.session_state.get(f"edit_cpos_{idx}",  str(row.get("人物位置", "none")))
-                            cur_title = st.session_state.get(f"edit_title_{idx}", str(row.get("标题文字", "")))
+ #                           cur_bg    = st.session_state.get(f"edit_bg_{idx}",    str(row.get("背景提示词", "dark_grid")))
+ #                           cur_ct    = st.session_state.get(f"edit_ctype_{idx}", str(row.get("图表类型", "none")))
+ #                           cur_cdata = st.session_state.get(f"edit_cdata_{idx}", str(row.get("图表数据", "")))
+ #                           cur_char  = st.session_state.get(f"edit_char_{idx}",  str(row.get("出场人物", "")))
+  #                          cur_cpos  = st.session_state.get(f"edit_cpos_{idx}",  str(row.get("人物位置", "none")))
+  #                          cur_title = st.session_state.get(f"edit_title_{idx}", str(row.get("标题文字", "")))
 
-                            updated_row = {
-                                "背景提示词": cur_bg,
-                                "图表类型": cur_ct,
-                                "图表数据": cur_cdata,
-                                "出场人物": cur_char,
-                                "人物位置": cur_cpos,
-                                "标题文字": cur_title,
-                            }
-                            st.session_state["visual_cache"][idx] = compose_motion_frame(
-                                updated_row, st.session_state["bg_raw_cache"].get(idx), target_size
-                            )
-                            st.toast(f"✅ 镜头 {seq} 排版已刷新")
-                            st.rerun()
+    #                        updated_row = {
+     #                           "背景提示词": cur_bg,
+      #                          "图表类型": cur_ct,
+    #                            "图表数据": cur_cdata,
+ #                               "出场人物": cur_char,
+   #                             "人物位置": cur_cpos,
+    #                            "标题文字": cur_title,
+   #                         }
+   #                         st.session_state["visual_cache"][idx] = compose_motion_frame(
+    #                            updated_row, st.session_state["bg_raw_cache"].get(idx), target_size
+      #                      )
+        #                    st.toast(f"✅ 镜头 {seq} 排版已刷新")
+          #                  st.rerun()
 
-                    with st.expander("📤 手动上传本地图片 / 视频替换本镜背景", expanded=False):
+                    with st.expander("📤 手动上传", expanded=False):
                         uploaded_media = st.file_uploader(
                             "支持 PNG/JPG/WEBP 图片或 MP4/MOV/WEBM 视频（建议 30MB 以内）",
                             type=["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "mkv"],

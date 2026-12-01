@@ -1155,23 +1155,22 @@ h_c1, h_c2 = st.columns([4, 1])
 with h_c1:
     st.subheader("2. 视觉画面生成与单镜确认（AI 插画 / Pexels 实拍视频 + 图表合成）")
 with h_c2:
-    if st.button("🔄 同步最新表格", use_container_width=True):
+    if st.button("🔄 同步表格信息", use_container_width=True):
         fetch_motion_records.clear()
-        # 清除旧行号对应的控件状态，避免表格内容/行序变化后旧背景词、图表或标题继续覆盖新表格。
-        for _key in list(st.session_state.keys()):
-            if _key.startswith(("edit_bg_", "edit_ctype_", "edit_cdata_", "edit_char_", "edit_cpos_", "edit_title_", "_upload_sig_", "custom_upload_")):
-                st.session_state.pop(_key, None)
+        #for _key in list(st.session_state.keys()):
+            #if _key.startswith(("edit_bg_", "edit_ctype_", "edit_cdata_", "edit_char_", "edit_cpos_", "edit_title_", "_upload_sig_", "custom_upload_")):
+                #st.session_state.pop(_key, None)
         st.rerun()
 
 k_c1, k_c2 = st.columns(2)
 with k_c1:
     if MODELSCOPE_KEY:
-        st.success("✅ 已连接魔搭（ModelScope）生图引擎")
+        st.success("✅ ModelScope")
     else:
         st.warning("⚠️ 未检测到 `MODELSCOPE_API_KEY`")
 with k_c2:
     if PEXELS_KEY:
-        st.success("✅ 已连接 Pexels（`px:`）实拍视频引擎")
+        st.success("✅ 已连接 Pexels 检索引擎")
     else:
         st.warning("⚠️ 未检测到 `PEXELS_API_KEY`（使用 `px:` 检索时需配置）")
 
@@ -1324,7 +1323,7 @@ try:
 
                                 use_breathe = st.checkbox(
                                     "🎥叠加极缓微推拉运镜",
-                                    value=true,
+                                    value=False,
                                     key=f"mbreathe_{idx}",
                                 )
 

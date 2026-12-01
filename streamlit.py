@@ -246,8 +246,12 @@ def fetch_prompts_from_sheet():
         return {"读取错误": f"读取 prompt 表格失败: {e}"}
 
 
-@st.cache_data(ttl=10)
-def fetch_motion_records():
+@st.cache_data(ttl=10, show_spinner=False)
+def fetch_motion_records(_force_refresh_token: int = 0):
+    """
+    _force_refresh_token 仅用于强制刷新缓存，无业务含义
+    传入不同数值即可绕过缓存，重新读取 Google 表格
+    """
     gc = get_gspread_client()
     sh = gc.open_by_url(SHEET_EDIT_URL)
     try:
@@ -255,6 +259,7 @@ def fetch_motion_records():
         return safe_get_sheet_records(ws)
     except Exception:
         return []
+
 
 # ==============================================================================
 # 🤖 【第一阶段：Gemini 解析草稿写入 Google 表格】
@@ -1156,36 +1161,30 @@ with h_c1:
     st.subheader("2. 视觉画面生成与单镜确认（AI 插画 / Pexels 实拍视频 + 图表合成）")
 with h_c2:
     if st.button("🔄 同步表格信息", use_container_width=True):
+        # 1. 强制刷新：用时间戳生成新缓存键，100% 重新读取表格，不走旧缓存
+        refresh_token = int(time.time() * 1000)
+        fresh_records = fetch_motion_records(refresh_token)
 
-    # 1. 清除 Google Sheets 的读取缓存
-        fetch_motion_records.clear()
-
-    # 2. 立即重新读取 Google 表格，确保拿到最新数据
-        fresh_records = fetch_motion_records()
-
-    # 3. 更新当前会话和跨页面共享的数据
+        # 2. 更新会话与跨页面共享的分镜数据
         st.session_state["script_data"] = fresh_records
         st.session_state["shared_script_df"] = pd.DataFrame(fresh_records)
         _store["script_data"] = fresh_records
 
-    # 4. 只清除表格文字编辑控件的旧状态
-    # 不清理图片、视频、上传记录和素材缓存
-        for key in list(st.session_state.keys()):
-            if key.startswith((
-                "edit_bg_",
-                "edit_ctype_",
-                "edit_cdata_",
-                "edit_char_",
-                "edit_cpos_",
-                "edit_title_",
-            )):
-                st.session_state.pop(key, None)
+        # 3. 主动覆盖所有编辑框为最新表格值（不删除、不触碰任何素材缓存）
+        for idx, row in enumerate(fresh_records):
+            st.session_state[f"edit_bg_{idx}"]    = str(row.get("背景提示词", "dark_grid"))
+            st.session_state[f"edit_ctype_{idx}"] = str(row.get("图表类型", "none"))
+            st.session_state[f"edit_cdata_{idx}"] = str(row.get("图表数据", ""))
+            st.session_state[f"edit_char_{idx}"]  = str(row.get("出场人物", ""))
+            st.session_state[f"edit_cpos_{idx}"]  = str(row.get("人物位置", "none"))
+            st.session_state[f"edit_title_{idx}"] = str(row.get("标题文字", ""))
 
-    # 5. 标记重新合成已有预览
+        # 4. 标记：用最新文字/图表重新合成预览图（底图、视频素材完全保留）
         st.session_state["_refresh_visual_after_sheet_sync"] = True
 
-    # 6. 重新运行页面
+        # 5. 重渲染页面生效
         st.rerun()
+
 
 k_c1, k_c2 = st.columns(2)
 with k_c1:

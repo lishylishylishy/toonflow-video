@@ -1427,7 +1427,7 @@ try:
                     new_title = st.text_input("屏幕标题文字（支持 | 分行和 [关键词] 高亮）", value=str(row.get("标题文字", "")), key=f"edit_title_{idx}")
                     st.caption(f"🎙️ 对应旁白：{row.get('配音文字', '')}")
 
-                    with b_regen_all:
+                #    with b_regen_all:
                         btn_label = "🔄 换一个背景" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 AI 重绘背景"
                         if st.button(btn_label, key=f"regen_bg_{idx}", use_container_width=True):
                             with st.spinner(f"正在更新镜头 {seq} 的底层素材..."):

@@ -1268,8 +1268,6 @@ try:
                                     with b_c1:
                                         tool_map = {
                                             "freedraw": "🖌️ 自由涂抹（画线/多处点涂）",
-                                            "circle": "⭕ 画圆圈",
-                                            "rect": "⬜ 画矩形",
                                         }
                                         draw_tool = st.selectbox(
                                             "涂抹工具",
@@ -1282,7 +1280,7 @@ try:
 
                                     cw, ch = (400, 225) if is_landscape else (240, 426)
                                     canvas_bg = Image.open(BytesIO(raw_bg_bytes)).convert("RGB").resize((cw, ch), Image.Resampling.LANCZOS)
-                                    st.caption("直接在图上涂抹生效区（可画线条、画圈或分散涂多处，左下角可撤销/清空）：")
+                                    st.caption("涂抹生效区（右上角可撤销/清空）：")
                                     canvas_res = st_canvas(
                                         fill_color="rgba(255, 80, 80, 0.35)",
                                         stroke_width=brush_w,

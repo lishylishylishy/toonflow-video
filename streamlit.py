@@ -616,7 +616,7 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
             c_file = os.path.join(CHARACTER_DIR, c_name.strip(), f"{c_expr.strip()}{ext}")
             if os.path.exists(c_file):
                 char_img = Image.open(c_file).convert("RGBA")
-                target_h = int(h * 0.72)
+                target_h = int(h * 0.88)
                 ratio = target_h / char_img.height
                 target_w = int(char_img.width * ratio)
                 char_img = char_img.resize((target_w, target_h))
@@ -628,10 +628,10 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
     title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
         draw = ImageDraw.Draw(canvas)
-        font_lg = get_chinese_font(int(h * 0.062))
-        font_sub = get_chinese_font(int(h * 0.034))
+        font_lg = get_chinese_font(int(h * 0.068))
+        font_sub = get_chinese_font(int(h * 0.035))
         parts = title_raw.split("|")
-        tx = int(w * 0.34) if char_pos == "left" else int(w * 0.07)
+        tx = int(w * 0.08)
         ty = int(h * 0.08)
 
         cur_x = tx
@@ -1156,11 +1156,12 @@ with h_c1:
     st.subheader("2. 视觉画面生成与单镜确认（AI 插画 / Pexels 实拍视频 + 图表合成）")
 with h_c2:
     if st.button("🔄 同步表格信息", use_container_width=True):
-        fetch_motion_records.clear()
-        #for _key in list(st.session_state.keys()):
-            #if _key.startswith(("edit_bg_", "edit_ctype_", "edit_cdata_", "edit_char_", "edit_cpos_", "edit_title_", "_upload_sig_", "custom_upload_")):
-                #st.session_state.pop(_key, None)
-        st.rerun()
+        fetch_motion_records.clear()                    # 1. 清除 Google 表格读取结果的网页缓存
+        fresh_records = fetch_motion_records()          # 2. 立即重新读取 Google Sheet   
+        st.session_state["script_data"] = fresh_records # 3. 同步更新当前页面和跨页面数据
+        st.session_state["shared_script_df"] = pd.DataFrame(fresh_records) # 3. 同步更新当前页面和跨页面数据
+        _store["script_data"] = fresh_records
+        st.rerun()                                          # 4. 重新运行页面
 
 k_c1, k_c2 = st.columns(2)
 with k_c1:
@@ -1190,9 +1191,11 @@ with c_ms2:
 
 try:
     motion_records = fetch_motion_records()
+    st.session_state["script_data"] = motion_records
+    st.session_state["shared_script_df"] = pd.DataFrame(motion_records)
+    _store["script_data"] = motion_records
+
     if motion_records:
-        st.session_state["script_data"] = motion_records
-        st.session_state["shared_script_df"] = pd.DataFrame(motion_records)
 
         # 兼容升级前已存在的媒体缓存：按第一页原本使用的 0-based 行索引补建序号锚点。
         # 若历史表格顺序曾变化，Render 会显示“旧缓存行号映射”，需要逐镜看缩略图/指纹确认。

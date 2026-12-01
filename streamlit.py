@@ -1156,12 +1156,19 @@ with h_c1:
     st.subheader("2. 视觉画面生成与单镜确认（AI 插画 / Pexels 实拍视频 + 图表合成）")
 with h_c2:
     if st.button("🔄 同步表格信息", use_container_width=True):
-        fetch_motion_records.clear()                    # 1. 清除 Google 表格读取结果的网页缓存
-        fresh_records = fetch_motion_records()          # 2. 立即重新读取 Google Sheet   
-        st.session_state["script_data"] = fresh_records # 3. 同步更新当前页面和跨页面数据
-        st.session_state["shared_script_df"] = pd.DataFrame(fresh_records) # 3. 同步更新当前页面和跨页面数据
-        _store["script_data"] = fresh_records
-        st.rerun()                                          # 4. 重新运行页面
+    fetch_motion_records.clear() # 1. 清除 Google 表格读取缓存，下一次运行重新读取
+    for key in list(st.session_state.keys()): # 2. 只清除表格文字对应的控件状态 不清理图片、视频、上传记录或其他素材缓存
+        if key.startswith((
+            "edit_bg_",
+            "edit_ctype_",
+            "edit_cdata_",
+            "edit_char_",
+            "edit_cpos_",
+            "edit_title_",
+        )):
+            st.session_state.pop(key, None)    
+    st.session_state["_refresh_visual_after_sheet_sync"] = True # 3. 标记需要根据最新表格重新合成预览  
+    st.rerun() # 4. 重新运行页面
 
 k_c1, k_c2 = st.columns(2)
 with k_c1:
@@ -1194,7 +1201,16 @@ try:
     st.session_state["script_data"] = motion_records
     st.session_state["shared_script_df"] = pd.DataFrame(motion_records)
     _store["script_data"] = motion_records
-
+# 同步表格后，使用最新文字内容重新合成已有预览
+# 只更新 visual_cache，不删除或修改原始图片、视频素材
+if st.session_state.pop("_refresh_visual_after_sheet_sync", False):
+    for idx, row in enumerate(motion_records):
+        if idx in st.session_state["visual_cache"]:
+            st.session_state["visual_cache"][idx] = compose_motion_frame(
+                row,
+                st.session_state["bg_raw_cache"].get(idx),
+                target_size,
+            )
     if motion_records:
 
         # 兼容升级前已存在的媒体缓存：按第一页原本使用的 0-based 行索引补建序号锚点。

@@ -1860,7 +1860,7 @@ def _build_ready_scenes(records, caches):
                 last_bg = current_bg
             else:
                 # 不拿上一镜图片代替；显示缺素材占位，但仍允许用户决定是否生成。
-                why = "PX 视频未匹配到" if is_px_prompt else "本镜原始图片/视频未匹配到"
+                why = "PX 视频未匹配到" if is_px_prompt else "未匹配"
                 current_bg = {"bytes": None, "kind": "dark_grid", "origin": seq, "source": why + "（以暗色网格占位）", "preview": None, "fingerprint": "missing"}
                 last_bg = current_bg
 

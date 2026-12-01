@@ -2087,7 +2087,7 @@ for scene in ready_scenes:
             st.markdown(f"**人物：** {scene['character_status']}")
             if scene.get("character_path"):
                 # 直接展示将交给 FFmpeg 的角色资源，方便在导出前核对人物是否对镜。
-                st.image(scene["character_path"], width=112)
+                st.image(scene["character_path"], width=45)
                 st.caption(os.path.relpath(scene["character_path"], os.getcwd()))
             st.markdown(f"**图表：** {scene['chart_status']}")
             chart_data = str(row.get("图表数据", "") or "").strip()

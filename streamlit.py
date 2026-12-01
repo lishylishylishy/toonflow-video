@@ -1156,19 +1156,21 @@ with h_c1:
     st.subheader("2. 视觉画面生成与单镜确认（AI 插画 / Pexels 实拍视频 + 图表合成）")
 with h_c2:
     if st.button("🔄 同步表格信息", use_container_width=True):
-    fetch_motion_records.clear() # 1. 清除 Google 表格读取缓存，下一次运行重新读取
-    for key in list(st.session_state.keys()): # 2. 只清除表格文字对应的控件状态 不清理图片、视频、上传记录或其他素材缓存
-        if key.startswith((
-            "edit_bg_",
-            "edit_ctype_",
-            "edit_cdata_",
-            "edit_char_",
-            "edit_cpos_",
-            "edit_title_",
-        )):
-            st.session_state.pop(key, None)    
-    st.session_state["_refresh_visual_after_sheet_sync"] = True # 3. 标记需要根据最新表格重新合成预览  
-    st.rerun() # 4. 重新运行页面
+        
+        fetch_motion_records.clear()           # 1. 清除 Google 表格读取缓存
+
+        for key in list(st.session_state.keys()):   # 2. 只清除表格文字对应的控件状态 不清理图片、视频、上传记录或其他素材缓存
+            if key.startswith((
+                "edit_bg_",
+                "edit_ctype_",
+                "edit_cdata_",
+                "edit_char_",
+                "edit_cpos_",
+                "edit_title_",
+            )):
+                st.session_state.pop(key, None)
+
+        st.session_state["_refresh_visual_after_sheet_sync"] = True # 3. 标记需要根据最新表格重新合成预览
 
 k_c1, k_c2 = st.columns(2)
 with k_c1:

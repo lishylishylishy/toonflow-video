@@ -391,7 +391,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             ]
         for c_file in candidate_paths:
             if os.path.exists(c_file):
-                if ext == ".gif":
+                if Path(c_file).suffix.lower() == ".gif":
                     with Image.open(c_file) as _gim:
                         orig_w, orig_h = _gim.size
                     target_h = max(32, int(h * char_h_ratio))

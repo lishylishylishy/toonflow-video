@@ -1326,7 +1326,7 @@ try:
 
                                 use_breathe = st.checkbox(
                                     "🎥叠加极缓微推拉运镜",
-                                    value=false,
+                                    value=true,
                                     key=f"mbreathe_{idx}",
                                 )
 

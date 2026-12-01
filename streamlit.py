@@ -1433,42 +1433,70 @@ try:
                         if st.button(btn_label, key=f"regen_bg_{idx}", use_container_width=True):
                             with st.spinner(f"正在更新镜头 {seq} 的底层素材..."):
                                 try:
+                # 强制从 session_state 读取最新编辑值，彻底避开组件渲染顺序问题
+                                    cur_bg    = st.session_state.get(f"edit_bg_{idx}",    str(row.get("背景提示词", "dark_grid")))
+                                    cur_ct    = st.session_state.get(f"edit_ctype_{idx}", str(row.get("图表类型", "none")))
+                                    cur_cdata = st.session_state.get(f"edit_cdata_{idx}", str(row.get("图表数据", "")))
+                                    cur_char  = st.session_state.get(f"edit_char_{idx}",  str(row.get("出场人物", "")))
+                                    cur_cpos  = st.session_state.get(f"edit_cpos_{idx}",  str(row.get("人物位置", "none")))
+                                    cur_title = st.session_state.get(f"edit_title_{idx}", str(row.get("标题文字", "")))
+
+                # 加固偏移量计数，确保每次换一个都稳定递增
+                                    st.session_state.setdefault("px_offset_map", {})
                                     next_offset = st.session_state["px_offset_map"].get(idx, 0) + 1
                                     st.session_state["px_offset_map"][idx] = next_offset
-                                    generate_single_scene_bg(
-                                        idx, new_bg, chosen_ms_model, MODELSCOPE_KEY, PEXELS_KEY, ms_size_str, px_orient_str, next_offset
-                                    )
-                                    _record_scene_cache_meta(idx, row, new_bg, "regenerated_px_video" if new_bg.lower().startswith(("px:", "px：")) else "regenerated_image")
 
+                # 重新生成底层素材
+                                    generate_single_scene_bg(
+                                        idx, cur_bg, chosen_ms_model, MODELSCOPE_KEY, PEXELS_KEY, ms_size_str, px_orient_str, next_offset
+                                    )
+                                    _record_scene_cache_meta(
+                                        idx, row, cur_bg,
+                                        "regenerated_px_video" if cur_bg.lower().startswith(("px:", "px：")) else "regenerated_image"
+                                    )
+
+                # 用最新素材+最新文字重新合成预览，强制写入缓存
                                     updated_row = {
-                                        "背景提示词": new_bg,
-                                        "图表类型": new_ct,
-                                        "图表数据": new_cd,
-                                        "出场人物": new_ch,
-                                        "人物位置": new_pos,
-                                        "标题文字": new_title,
+                                        "背景提示词": cur_bg,
+                                        "图表类型": cur_ct,
+                                        "图表数据": cur_cdata,
+                                        "出场人物": cur_char,
+                                        "人物位置": cur_cpos,
+                                        "标题文字": cur_title,
                                     }
                                     st.session_state["visual_cache"][idx] = compose_motion_frame(
                                         updated_row, st.session_state["bg_raw_cache"].get(idx), target_size
                                     )
+
+                                    st.toast(f"✅ 镜头 {seq} 背景素材已更新")
                                     st.rerun()
                                 except Exception as e:
                                     st.error(f"更新素材失败：{e}")
 
                     with b_recomp:
                         if st.button("⚡ 仅刷新文字/图表排版", key=f"recomp_{idx}", use_container_width=True):
+        # 同样强制读 session_state 最新值
+                            cur_bg    = st.session_state.get(f"edit_bg_{idx}",    str(row.get("背景提示词", "dark_grid")))
+                            cur_ct    = st.session_state.get(f"edit_ctype_{idx}", str(row.get("图表类型", "none")))
+                            cur_cdata = st.session_state.get(f"edit_cdata_{idx}", str(row.get("图表数据", "")))
+                            cur_char  = st.session_state.get(f"edit_char_{idx}",  str(row.get("出场人物", "")))
+                            cur_cpos  = st.session_state.get(f"edit_cpos_{idx}",  str(row.get("人物位置", "none")))
+                            cur_title = st.session_state.get(f"edit_title_{idx}", str(row.get("标题文字", "")))
+
                             updated_row = {
-                                "背景提示词": new_bg,
-                                "图表类型": new_ct,
-                                "图表数据": new_cd,
-                                "出场人物": new_ch,
-                                "人物位置": new_pos,
-                                "标题文字": new_title,
+                                "背景提示词": cur_bg,
+                                "图表类型": cur_ct,
+                                "图表数据": cur_cdata,
+                                "出场人物": cur_char,
+                                "人物位置": cur_cpos,
+                                "标题文字": cur_title,
                             }
                             st.session_state["visual_cache"][idx] = compose_motion_frame(
                                 updated_row, st.session_state["bg_raw_cache"].get(idx), target_size
                             )
+                            st.toast(f"✅ 镜头 {seq} 排版已刷新")
                             st.rerun()
+
                     with st.expander("📤 手动上传本地图片 / 视频替换本镜背景", expanded=False):
                         uploaded_media = st.file_uploader(
                             "支持 PNG/JPG/WEBP 图片或 MP4/MOV/WEBM 视频（建议 30MB 以内）",

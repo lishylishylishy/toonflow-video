@@ -429,7 +429,9 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
 
     title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
-        font_lg = get_chinese_font(int(h * TITLE_FONT_RATIO), is_title=True)
+        title_ratio = TITLE_FONT_RATIO * 2 if chart_type == "bubble" else TITLE_FONT_RATIO
+
+        font_lg = get_chinese_font(int(h * title_ratio), is_title=True)
         font_sub = get_chinese_font(int(h * SUBTITLE_FONT_RATIO), is_title=False)
         parts = title_raw.split("|")
 
@@ -627,7 +629,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
 
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], (150, 170, 200), width=max(2, int(h * 0.0025)))
+            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], (0, 0, 0), width=max(2, int(h * 0.0025)))
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")
             layers.append({"png": abuf.getvalue(), "start": 0.35, "dir": "right", "cue": None})
@@ -654,7 +656,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     d = ImageDraw.Draw(c)
                     r_dot = max(10, int(h * 0.013))
                     d.ellipse([px - r_dot, py - r_dot, px + r_dot, py + r_dot], fill=(*COLOR_TITLE_HIGHLIGHT, 255), outline=(255, 255, 255, 245), width=3)
-                    d.text((px - int(w * 0.025), py - int(h * 0.055)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
+                    d.text((px - int(w * 0.025), py - int(h * 0.075)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
                     d.text((px - int(w * 0.028), area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 250), font=font_sm)
                     buf = BytesIO()
                     c.save(buf, format="PNG")
@@ -671,8 +673,8 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     by = area_bottom - bh
                     color = resolve_bar_color(label, raw_v, is_last=(i == count - 1))
                     draw_metal_box(c, (bx, by, bx + bar_w, area_bottom), int(h * 0.010), color[:3], a_top=185, a_bot=60, border_w=max(2, int(h * 0.003)))
-                    d.text((bx, by - int(h * 0.052)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
-                    d.text((bx, area_bottom + int(h * 0.018)), label, fill=(235, 240, 248, 255), font=font_sm)
+                    d.text((bx, by - int(h * 0.072)), disp_v, fill=COLOR_TITLE_MAIN, font=font_sm)
+                    d.text((bx, area_bottom + int(h * 0.005)), label, fill=(235, 240, 248, 255), font=font_sm)
 
                     buf = BytesIO()
                     c.save(buf, format="PNG")

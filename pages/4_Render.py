@@ -1830,7 +1830,7 @@ def _build_ready_scenes(records, caches):
             last_bg = current_bg
         elif bg_prompt == "":
             current_bg = dict(last_bg) if last_bg else {"bytes": None, "kind": "dark_grid", "origin": None, "source": "无上一镜底图，使用暗色网格", "preview": None, "fingerprint": "dark_grid"}
-            current_bg["source"] = f"✅ 上一步素材 {current_bg['origin']}" if current_bg.get("origin") else current_bg["source"]
+            current_bg["source"] = f"✅ 前序镜头 {current_bg['origin']}" if current_bg.get("origin") else current_bg["source"]
         else:
             is_px_prompt = bool(re.match(r"^px\s*[:：]", bg_prompt, flags=re.IGNORECASE))
             media_bytes, media_kind, media_source = None, "missing", "没有找到本镜素材"
@@ -1845,7 +1845,7 @@ def _build_ready_scenes(records, caches):
             if media_bytes is None and not is_px_prompt and own_raw:
                 detected_kind = _detect_media_kind(own_raw)
                 if detected_kind in ("image", "gif", "animated_image", "video"):
-                    media_bytes, media_kind, media_source = own_raw, detected_kind, "✅ 自定义/AI 素材）"
+                    media_bytes, media_kind, media_source = own_raw, detected_kind, "✅ 自定义/AI 素材"
 
             if media_bytes:
                 fingerprint = hashlib.sha256(media_bytes).hexdigest()[:12]

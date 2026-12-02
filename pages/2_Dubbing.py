@@ -795,7 +795,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
                     key=f"voice_bind_{'sf' if is_speechify_model else 'gm'}_{char}",
                 )
                 st.session_state["char_voice_binding"][char] = chosen_label
-                active_voice_dict[chosen_label]
+                STRICT_CHAR_VOICE_MAP[char] = active_voice_dict[chosen_label]
 
         # 读取界面上可能微调过的台词和语气
         all_segments = []
@@ -848,7 +848,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
             use_container_width=True,
         ):
             if not active_api_key:
-                st.error("缺少 Gemini API Key！")
+                st.error("缺少 {active_key_name}！")
             else:
                 progress = st.progress(0)
                 status = st.empty()
@@ -981,7 +981,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
                         use_container_width=True,
                     ):
                         if not active_api_key:
-                            st.error("缺少 Gemini API Key！")
+                            st.error("缺少 {active_key_name}！")
                         else:
                             latest_items = [
                                 {
@@ -1004,7 +1004,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
                                         latest_items,
                                         bound_voice,
                                         SELECTED_MODEL_ID,
-                                        GEMINI_API_KEY,
+                                        active_api_key,
                                     )
                                 )
                                 if success:

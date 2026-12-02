@@ -383,7 +383,56 @@ def _legacy_audio_covers_group(audio_cache: dict, group: dict):
 def generate_single_speaker_group(
     group_items: list[dict], voice_id: str, model_id: str, api_key: str
 ):
-    """发送单音色 API 请求，保留每句独立导演语气（带 429 自动重试）"""
+    """发送单音色 API 请求（自动分流 Speechify / Gemini），保留原有返回格式"""
+    # 1. 如果是 Speechify 模型或音色，直接走 Speechify 接口并返回 WAV 字节流
+    if model_id.startswith("simba-") or voice_id in SPEECHIFY_VOICES.values():
+        if not api_key:
+            return "未检测到 Speechify_API_KEY，请先在 Secrets 中配置。", False
+
+        merged_text = "\n".join(
+            str(item.get("text", "")).strip()
+            for item in group_items
+            if str(item.get("text", "")).strip()
+        )
+        if not merged_text:
+            return "待配音文本为空。", False
+
+        url = "https://api.sws.speechify.com/v1/audio/speech"
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "input": merged_text,
+            "voice_id": voice_id,
+            "model": model_id if model_id.startswith("simba-") else "simba-3.5",
+            "audio_format": "wav",
+            "options": {"text_normalization": False},
+        }
+
+        for attempt in range(3):
+            try:
+                resp = requests.post(url, headers=headers, json=payload, timeout=90)
+                if resp.status_code == 200:
+                    audio_b64 = resp.json().get("audio_data")
+                    if audio_b64:
+                        return ensure_wav_bytes(base64.b64decode(audio_b64)), True
+                    return "Speechify 未返回有效 audio_data。", False
+
+                if resp.status_code in (429, 503) and attempt < 2:
+                    time.sleep(5)
+                    continue
+
+                return f"Speechify HTTP {resp.status_code}: {resp.text}", False
+            except Exception as e:
+                if attempt < 2:
+                    time.sleep(3)
+                    continue
+                return str(e), False
+
+        return "Speechify 请求重试后仍失败", False
+
+    # 2. 否则走你原有的 Gemini 逻辑（完全不变）
     base_style = "中国大陆普通话，自然口语化，富有表现力"
     is_38 = "3.8" in model_id
 

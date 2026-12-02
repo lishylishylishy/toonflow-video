@@ -58,22 +58,32 @@ elif _store.get("script_data"):
 DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
 DEFAULT_TAB_NAME = "motion-Script"
 
-GEMINI_TTS_MODELS = {
+# 1. 模型列表
+TTS_MODELS = {
+    "Speechify Simba 3.5（高自然度｜免费额度高）": "simba-3.5",
     "Gemini 3.8 Flash TTS（旗舰演技｜10次/天）": "gemini-3.8-flash-tts",
     "Gemini 3.8 Flash-Lite TTS（高速轻量｜10次/天）": "gemini-3.8-flash-lite-tts",
     "Gemini 3.1 Flash TTS（经典备用｜10次/天）": "gemini-3.1-flash-tts-preview",
 }
 
-# 完整保留全部 30 款男女角色音色（17款男声 + 13款女声）
+# 2. Speechify 专用音色（修复了重名覆盖问题）
+SPEECHIFY_VOICES = {
+    "Speechify（男·国语｜yanchuan）": "yanchuan",
+    "Speechify（男·粤语｜chun-kit）": "chun-kit",
+    "Speechify（女·国语 1｜nanxu）": "nanxu",
+    "Speechify（女·国语 2｜tinglan）": "tinglan",
+}
+
+# 3. Gemini 专用音色
 GEMINI_VOICES = {
-    # 男声 (17款)
+    # 男声
+    "Umbriel（男·随和松弛 / 幽默损友）": "Umbriel",
     "Fenrir（男·低沉霸总 / 质感男主）": "Fenrir",
     "Charon（男·沉稳厚重 / 悬疑旁白）": "Charon",
     "Puck（男·年轻爽朗 / 少年男主）": "Puck",
     "Orus（男·冷峻果断 / 反派精英）": "Orus",
     "Enceladus（男·低哑气声 / 隐忍深情）": "Enceladus",
     "Iapetus（男·清朗干净 / 阳光青年）": "Iapetus",
-    "Umbriel（男·随和松弛 / 幽默损友）": "Umbriel",
     "Algieba（男·醇厚顺滑 / 温柔绅士）": "Algieba",
     "Algenib（男·粗犷沙哑 / 老年长辈·反派）": "Algenib",
     "Rasalgethi（男·专业播音 / 剧情解说）": "Rasalgethi",
@@ -84,7 +94,7 @@ GEMINI_VOICES = {
     "Zubenelgenubi（男·慵懒随性 / 痞帅男主）": "Zubenelgenubi",
     "Sadachbia（男·生动跳脱 / 搞笑担当）": "Sadachbia",
     "Sadaltager（男·博学老成 / 师尊长老）": "Sadaltager",
-    # 女声 (13款)
+    # 女声
     "Kore（女·坚定）": "Kore",
     "Aoede（女·知性）": "Aoede",
     "Leda（女·闺蜜）": "Leda",
@@ -473,9 +483,15 @@ GEMINI_API_KEY = get_config([
     "google_api_key",
     "api_key",
 ])
+SPEECHIFY_API_KEY = get_config([
+    "Speechify_API_KEY",
+    "SPEECHIFY_API_KEY",
+    "speechify_api_key",
+])
 if not GEMINI_API_KEY:
     st.warning("未检测到主页面或 Secrets 中的 Gemini API Key，请先在主页面配置。")
-
+elif not SPEECHIFY_API_KEY:
+    st.caption("提示：未检测到 Speechify_API_KEY，Speechify 音色/模型暂不可用。")
 # audio_cache / voice_cache 已在上面的共享缓存同步中建立同一字典引用。
 st.session_state.setdefault("audio_cache", _store["audio_cache"])
 st.session_state.setdefault("voice_cache", _store["voice_cache"])

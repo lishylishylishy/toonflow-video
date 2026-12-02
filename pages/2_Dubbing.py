@@ -537,10 +537,12 @@ SPEECHIFY_API_KEY = get_config([
     "SPEECHIFY_API_KEY",
     "speechify_api_key",
 ])
-if not active_api_key:
-    st.warning("未检测到主页面或 Secrets 中的 Gemini API Key，请先在主页面配置。")
+if not GEMINI_API_KEY and not SPEECHIFY_API_KEY:
+    st.warning("未检测到主页面或 Secrets 中的 Gemini 或 Speechify API Key，请先配置。")
 elif not SPEECHIFY_API_KEY:
     st.caption("提示：未检测到 Speechify_API_KEY，Speechify 音色/模型暂不可用。")
+elif not GEMINI_API_KEY:
+    st.caption("提示：未检测到 GEMINI_API_KEY，Gemini 模型暂不可用。")
 # audio_cache / voice_cache 已在上面的共享缓存同步中建立同一字典引用。
 st.session_state.setdefault("audio_cache", _store["audio_cache"])
 st.session_state.setdefault("voice_cache", _store["voice_cache"])

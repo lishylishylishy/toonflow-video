@@ -537,7 +537,7 @@ SPEECHIFY_API_KEY = get_config([
     "SPEECHIFY_API_KEY",
     "speechify_api_key",
 ])
-if not GEMINI_API_KEY:
+if not active_api_key:
     st.warning("未检测到主页面或 Secrets 中的 Gemini API Key，请先在主页面配置。")
 elif not SPEECHIFY_API_KEY:
     st.caption("提示：未检测到 Speechify_API_KEY，Speechify 音色/模型暂不可用。")
@@ -565,9 +565,9 @@ def _norm_seq(val, fallback: int) -> str:
 col_m, col_t, col_b = st.columns([2, 1.3, 1.2])
 with col_m:
     selected_model_label = st.selectbox(
-        "🤖 选择配音模型", options=list(GEMINI_TTS_MODELS.keys())
+        "🤖 选择配音模型", options=list(TTS_MODELS.keys())
     )
-    SELECTED_MODEL_ID = GEMINI_TTS_MODELS[selected_model_label]
+    SELECTED_MODEL_ID = TTS_MODELS[selected_model_label]
 with col_t:
     target_tab = st.selectbox(
         "📑 目标工作表",
@@ -750,7 +750,10 @@ gen_mode = st.radio(
     key="voice_gen_mode_radio",
 )
 is_per_line_mode = gen_mode.startswith("🎯")
-
+is_speechify_model = str(SELECTED_MODEL_ID).startswith("simba-")
+active_voice_dict = SPEECHIFY_VOICES if is_speechify_model else GEMINI_VOICES
+active_api_key = SPEECHIFY_API_KEY if is_speechify_model else GEMINI_API_KEY
+active_key_name = "Speechify_API_KEY" if is_speechify_model else "Gemini API Key"
 if "script_data" in st.session_state and st.session_state.script_data:
     dubbing_lines = [
         (raw_idx, row)
@@ -769,7 +772,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
                 for _, row in dubbing_lines
             ])
         )
-        voice_labels = list(GEMINI_VOICES.keys())
+        voice_labels = list(active_voice_dict.keys())
         map_cols = st.columns(min(len(unique_chars), 3) or 1)
 
         STRICT_CHAR_VOICE_MAP = {}
@@ -787,10 +790,10 @@ if "script_data" in st.session_state and st.session_state.script_data:
                     f"👤 【{char}】的声音",
                     options=voice_labels,
                     index=default_idx,
-                    key=f"voice_bind_{char}",
+                    key=f"voice_bind_{'sf' if is_speechify_model else 'gm'}_{char}",
                 )
                 st.session_state["char_voice_binding"][char] = chosen_label
-                STRICT_CHAR_VOICE_MAP[char] = GEMINI_VOICES[chosen_label]
+                active_voice_dict[chosen_label]
 
         # 读取界面上可能微调过的台词和语气
         all_segments = []
@@ -842,7 +845,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
             type="primary",
             use_container_width=True,
         ):
-            if not GEMINI_API_KEY:
+            if not active_api_key:
                 st.error("缺少 Gemini API Key！")
             else:
                 progress = st.progress(0)
@@ -870,7 +873,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
                     ]
 
                     wav_data, success = generate_single_speaker_group(
-                        latest_items, voice_id, SELECTED_MODEL_ID, GEMINI_API_KEY
+                        latest_items, voice_id, SELECTED_MODEL_ID, active_api_key
                     )
                     if success:
                         segment_markers = update_segment_durations(latest_items, wav_data, target_tab)
@@ -975,7 +978,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
                         key=f"regen_grp_{g_idx}",
                         use_container_width=True,
                     ):
-                        if not GEMINI_API_KEY:
+                        if not active_api_key:
                             st.error("缺少 Gemini API Key！")
                         else:
                             latest_items = [

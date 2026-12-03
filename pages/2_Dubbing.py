@@ -73,12 +73,12 @@ TTS_MODELS = {
 SPEECHIFY_VOICES = {
     "女·粤语｜Ka-Yan）": "ka-yan",
     "男·粤语｜chun-kit）": "chun-kit",
-    "女·国语mean｜nanxu）": "nanxu",
+    "mean女·国语｜nanxu）": "nanxu",
     "女·国语正经｜tinglan）": "tinglan",
     "男·国语｜yanchuan）": "yanchuan",
     "男·英音｜alec）": "alec",
     "男·美音磁性｜oliver）": "oliver",
-    "女·美音女孩｜beth）": "beth",
+    "女孩·美音｜beth）": "beth",
 }
 
 # 3. Gemini 专用音色

@@ -71,10 +71,11 @@ TTS_MODELS = {
 
 # 2. Speechify 专用音色（修复了重名覆盖问题）
 SPEECHIFY_VOICES = {
-    "Speechify（男·国语｜yanchuan）": "yanchuan",
+    "Speechify（女·粤语｜Ka-Yan）": "Ka-Yan"
     "Speechify（男·粤语｜chun-kit）": "chun-kit",
-    "Speechify（女·国语 1｜nanxu）": "nanxu",
-    "Speechify（女·国语 2｜tinglan）": "tinglan",
+    "Speechify（女·国语mean｜nanxu）": "nanxu",
+    "Speechify（女·国语正经｜tinglan）": "tinglan",
+    "Speechify（男·国语｜yanchuan）": "yanchuan",
 }
 
 # 3. Gemini 专用音色
@@ -738,7 +739,7 @@ with col_m:
 with col_t:
     target_tab = st.selectbox(
         "📑 目标工作表",
-        options=["motion-Script", "toonflow-story-Script"],
+        options=["motion-Script"],
         index=0,
     )
 with col_b:

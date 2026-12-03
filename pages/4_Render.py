@@ -1878,7 +1878,7 @@ def _build_ready_scenes(records, caches):
                     "group_id": group_id,
                     "start": float(segment_value["start"]),
                     "duration": float(segment_value["duration"]),
-                    "group_total": len(segments),  # 记录本组总片段数
+                    "group_total": len(candidate_segments),  # 记录本组总片段数
                 })
 
     ready_scenes = []

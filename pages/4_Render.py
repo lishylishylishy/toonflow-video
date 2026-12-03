@@ -97,17 +97,24 @@ def get_global_store() -> dict:
     }
 
 
-def _norm_seq_id(row: dict, fallback_idx: int) -> str:
-    """标准化分镜序号（如 '1'、'1.0'、' 8 ' 统一转为 '1'、'8'）"""
-    raw = str(row.get("序号", "")).strip()
+def _normalize_seq_value(value) -> str:
+    """统一标准化片段序号，例如 1、1.0、' 1 ' 都转为 '1'。"""
+    raw = str(value or "").strip()
     if not raw:
-        return str(fallback_idx + 1)
+        return ""
     try:
-        if float(raw).is_integer():
-            return str(int(float(raw)))
-    except ValueError:
+        number = float(raw)
+        if number.is_integer():
+            return str(int(number))
+    except (TypeError, ValueError):
         pass
     return raw
+
+
+def _norm_seq_id(row: dict, fallback_idx: int) -> str:
+    """获取当前分镜的标准化序号。"""
+    seq = _normalize_seq_value(row.get("序号", ""))
+    return seq if seq else str(fallback_idx + 1)
 
 
 def _index_cache_item(cache: dict, idx: int, seq: str | None = None):
@@ -1642,7 +1649,7 @@ def _scene_cache_index_by_seq(scene_cache_meta: dict, records: list[dict] | None
     for raw_idx, meta in scene_cache_meta.items():
         if not isinstance(meta, dict):
             continue
-        seq = str(meta.get("seq", "")).strip()
+        seq = _normalize_seq_value(meta.get("seq", ""))
         if not seq:
             continue
         try:
@@ -1783,7 +1790,7 @@ def _build_ready_scenes(records, caches):
         chart_data = str(row.get("图表数据", "") or "").strip()
 
         # 先按第一页明确记录的 seq 元数据定位 cache_idx；旧缓存没有元数据时才按同一行 0-based 索引读取。
-        cache_idx = seq_to_cache_idx.get(seq, idx)
+        cache_idx = seq_to_cache_idx.get(seq)
         cache_meta = scene_cache_meta.get(cache_idx, scene_cache_meta.get(str(cache_idx), {})) if isinstance(scene_cache_meta, dict) else {}
         meta_prompt = str(cache_meta.get("bg_prompt", "") or "").strip() if isinstance(cache_meta, dict) else ""
         cache_source = str(cache_meta.get("source", "") or "") if isinstance(cache_meta, dict) else ""
@@ -1793,13 +1800,21 @@ def _build_ready_scenes(records, caches):
         prompt_mismatch = bool(meta_prompt != bg_prompt) if isinstance(cache_meta, dict) and cache_meta else False
         if manual_upload_active:
             prompt_mismatch = False
-        if seq in seq_to_cache_idx:
-            cache_mapping_status = "序号锚点匹配；提示词一致" if not prompt_mismatch else "序号锚点命中；提示词与缓存记录不一致"
+        if cache_idx is not None:
+            cache_mapping_status = (
+                "序号锚点匹配；提示词一致"
+                if not prompt_mismatch
+                else "序号锚点命中；提示词与缓存记录不一致"
+            )
         else:
-            cache_mapping_status = "旧缓存：按当前表格行索引匹配（历史顺序无法追溯）"
+            cache_mapping_status = "未找到该片段序号对应的缓存"
 
-        own_px_item = _cache_item(px_video_cache, cache_idx, seq)
-        own_raw_item = _cache_item(bg_raw_cache, cache_idx, seq)
+        if cache_idx is not None:
+            own_px_item = _cache_item(px_video_cache, cache_idx, seq)
+            own_raw_item = _cache_item(bg_raw_cache, cache_idx, seq)
+        else:
+            own_px_item = None
+            own_raw_item = None
         own_px = _extract_binary(own_px_item, ("video_bytes", "bytes", "data"))
         own_raw = _extract_binary(own_raw_item, ("image_bytes", "raw_bytes", "bytes", "data"))
 

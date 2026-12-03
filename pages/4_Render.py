@@ -73,8 +73,22 @@ DEFAULT_BGM_VOLUME = 0.12                       # 全局背景音乐默认音量
 DEFAULT_KEN_BURNS = False                       # 是否默认开启背景图微幅推进
 NO_VOICE_MIN_DURATION_SEC = 3.0                 # 无配音分镜最短时长（秒）
 NO_VOICE_SECONDS_PER_CHAR = 0.28                # 无配音分镜：每个有效图表字符折算秒数
-PREVIEW_MAX_SIDE = 650                          # 网页预览最长边，降低 Streamlit 内存占用
+PREVIEW_MAX_SIDE = 550                          # 网页预览最长边，降低 Streamlit 内存占用
 RENDER_FPS = 30                                   # 全片统一帧率；逐镜先定帧数，再直接拼接
+
+# 8. 标题文字效果配置
+TITLE_SHADOW_ENABLE = True               # 总开关：是否开启标题文字阴影
+TITLE_SHADOW_OFFSET_X = 2                # 阴影水平偏移量（像素）
+TITLE_SHADOW_OFFSET_Y = 3                # 阴影垂直偏移量（像素）
+TITLE_SHADOW_COLOR = (0, 0, 0)           # 阴影颜色（RGB）
+TITLE_SHADOW_ALPHA = 180                 # 阴影透明度 0-255（越大越不透明）
+TITLE_AUTO_WRAP = True                   # 标题超宽是否自动换行
+TITLE_MAX_WIDTH_RATIO = 0.75             # 普通模式标题最大宽度占画面比例
+BUBBLE_TITLE_MAX_WIDTH_RATIO = 0.7       # Bubble模式大标题最大宽度占画面比例
+
+# 9. 图表人物避让配置
+CHART_AVOID_CHAR_ENABLE = True           # 有人物时图表是否自动避让
+CHART_AVOID_CHAR_RATIO = 0.28            # 人物侧图表避让的宽度比例（占画面总宽度）
 
 # ==============================================================================
 # 💾 【跨页面持久化缓存初始化】
@@ -284,6 +298,37 @@ def make_ui_cue_wav(kind: str = "whoosh") -> bytes:
                 frames.extend(struct.pack("<h", max(-32767, min(32767, val))))
         wf.writeframes(bytes(frames))
     return buf.getvalue()
+def _wrap_text(text: str, font, max_width: int) -> list[str]:
+    """中文标题自动换行：按字符逐个累加，超过最大宽度就折行；保留原有 [高亮] 标记语法"""
+    if not text or max_width <= 0:
+        return [text]
+    lines = []
+    current_line = ""
+    current_width = 0
+    # 先保留高亮标记，逐字符计算宽度
+    i = 0
+    in_highlight = False
+    while i < len(text):
+        # 识别 [高亮] 标记，不计入显示宽度
+        if text[i] == '[' and not in_highlight:
+            end = text.find(']', i)
+            if end != -1:
+                current_line += text[i:end+1]
+                i = end + 1
+                continue
+        ch = text[i]
+        ch_bbox = font.getbbox(ch)
+        ch_w = ch_bbox[2] - ch_bbox[0]
+        if current_width + ch_w > max_width and current_line:
+            lines.append(current_line)
+            current_line = ""
+            current_width = 0
+        current_line += ch
+        current_width += ch_w
+        i += 1
+    if current_line:
+        lines.append(current_line)
+    return lines
 
 def resolve_bar_color(label: str, raw_v: str, is_last: bool) -> tuple[int, int, int, int]:
     """根据柱状图标签或数值中的颜色词（如紫色、朱色、绿色）自动匹配真实颜色"""
@@ -378,8 +423,15 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
     font_md = get_chinese_font(int(h * BUBBLE_FONT_RATIO), is_title=False)
     font_sm = get_chinese_font(int(h * CARD_FONT_RATIO), is_title=False)
 
-    area_left = int(w * CHAR_SAFE_AREA_RATIO) if char_pos == "left" else int(w * 0.08)
-    area_right = int(w * (1.0 - CHAR_SAFE_AREA_RATIO)) if char_pos == "right" else int(w * 0.92)
+        # 图表可用区域：有人物时按配置自动避让对应侧边，所有图表类型统一复用
+    if CHART_AVOID_CHAR_ENABLE and char_pos == "left":
+        area_left = int(w * CHART_AVOID_CHAR_RATIO)
+    else:
+        area_left = int(w * 0.08)
+    if CHART_AVOID_CHAR_ENABLE and char_pos == "right":
+        area_right = int(w * (1.0 - CHART_AVOID_CHAR_RATIO))
+    else:
+        area_right = int(w * 0.92)
     area_w = area_right - area_left
 
 # 1A. 独立图层：顶层人物立绘（支持静态 PNG/WebP 与动态 GIF）
@@ -435,54 +487,107 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
 
     title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
-        title_ratio = TITLE_FONT_RATIO * 2 if chart_type == "bubble" else TITLE_FONT_RATIO
-
-        font_lg = get_chinese_font(int(h * title_ratio), is_title=True)
-        font_sub = get_chinese_font(int(h * SUBTITLE_FONT_RATIO), is_title=False)
-        parts = title_raw.split("|")
-
-        tokens = []
-        total_title_w = 0
-        for token in re.split(r"(\[.*?\])", parts[0]):
-            if not token:
-                continue
-            if token.startswith("[") and token.endswith("]"):
-                clean_t, col = token[1:-1], COLOR_TITLE_HIGHLIGHT
-            else:
-                clean_t, col = token, COLOR_TITLE_MAIN
-            tb = b_draw.textbbox((0, 0), clean_t, font=font_lg)
-            tw = tb[2] - tb[0]
-            tokens.append((clean_t, col, tw))
-            total_title_w += tw + 4
-        if tokens:
-            total_title_w -= 4
-
-        if chart_type == "bubble":
-            center_x = (area_left + area_right) // 2
-            tx = center_x - total_title_w // 2
-            ty = int(h * 0.32)
-        else:
-            tx = int(w * 0.08)
-            ty = int(h * 0.08)
-
-        cur_x = tx
-        for clean_t, col, tw in tokens:
-            b_draw.text((cur_x, ty), clean_t, fill=col, font=font_lg)
-            cur_x += tw + 4
-
-        if len(parts) > 1 and parts[1].strip():
-            sub_str = parts[1].strip()
+            title_ratio = TITLE_FONT_RATIO * 2 if chart_type == "bubble" else TITLE_FONT_RATIO
+            font_lg = get_chinese_font(int(h * title_ratio), is_title=True)
+            font_sub = get_chinese_font(int(h * SUBTITLE_FONT_RATIO), is_title=False)
+            parts = title_raw.split("|")
+            main_title = parts[0]
+            
+            # 计算标题最大宽度
             if chart_type == "bubble":
-                sb = b_draw.textbbox((0, 0), sub_str, font=font_sub)
-                sub_x = ((area_left + area_right) // 2) - (sb[2] - sb[0]) // 2
-                b_draw.text((sub_x, ty + int(h * 0.095)), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
+                max_title_w = int(area_w * BUBBLE_TITLE_MAX_WIDTH_RATIO)
             else:
-                b_draw.text((tx, ty + int(h * 0.088)), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
+                max_title_w = int(w * TITLE_MAX_WIDTH_RATIO)
+            
+            # 主标题换行处理：优先识别表格内的 \n 手动换行，超宽再自动折行
+            manual_lines = main_title.split("\n")
+            title_lines = []
+            for ml in manual_lines:
+                if TITLE_AUTO_WRAP:
+                    title_lines.extend(_wrap_text(ml, font_lg, max_title_w))
+                else:
+                    title_lines.append(ml)
+            
+            # 计算标题整体垂直起始位置
+            line_height = int(h * title_ratio * 1.2)
+            total_title_h = line_height * len(title_lines)
+            
+            if chart_type == "bubble":
+                center_x = (area_left + area_right) // 2
+                ty = int(h * 0.32) - total_title_h // 2 + line_height // 2
+            else:
+                tx = int(w * 0.08)
+                ty = int(h * 0.08)
+            
+            # 逐行绘制标题（阴影 + 原色），保留 [关键词] 高亮
+            for line_idx, line_text in enumerate(title_lines):
+                # 解析当前行的高亮分段
+                tokens = []
+                total_line_w = 0
+                for token in re.split(r"(\[.*?\])", line_text):
+                    if not token:
+                        continue
+                    if token.startswith("[") and token.endswith("]"):
+                        clean_t, col = token[1:-1], COLOR_TITLE_HIGHLIGHT
+                    else:
+                        clean_t, col = token, COLOR_TITLE_MAIN
+                    tb = b_draw.textbbox((0, 0), clean_t, font=font_lg)
+                    tw = tb[2] - tb[0]
+                    tokens.append((clean_t, col, tw))
+                    total_line_w += tw + 4
+                if tokens:
+                    total_line_w -= 4
+                
+                # 计算当前行X坐标
+                if chart_type == "bubble":
+                    cur_x = center_x - total_line_w // 2
+                else:
+                    cur_x = tx
+                cur_y = ty + line_idx * line_height
+                
+                # 先画阴影
+                if TITLE_SHADOW_ENABLE:
+                    shadow_x = cur_x + TITLE_SHADOW_OFFSET_X
+                    shadow_y = cur_y + TITLE_SHADOW_OFFSET_Y
+                    shadow_cur = shadow_x
+                    for clean_t, _, tw in tokens:
+                        b_draw.text(
+                            (shadow_cur, shadow_y), clean_t,
+                            fill=(*TITLE_SHADOW_COLOR, TITLE_SHADOW_ALPHA),
+                            font=font_lg
+                        )
+                        shadow_cur += tw + 4
+                
+                # 再画原色标题
+                for clean_t, col, tw in tokens:
+                    b_draw.text((cur_x, cur_y), clean_t, fill=col, font=font_lg)
+                    cur_x += tw + 4
+            
+            # 副标题绘制（加阴影 + 位置适配）
+            if len(parts) > 1 and parts[1].strip():
+                sub_str = parts[1].strip()
+                if chart_type == "bubble":
+                    sb = b_draw.textbbox((0, 0), sub_str, font=font_sub)
+                    sub_x = ((area_left + area_right) // 2) - (sb[2] - sb[0]) // 2
+                    sub_y = ty + total_title_h + int(h * 0.03)
+                else:
+                    sub_x = tx
+                    sub_y = ty + total_title_h + int(h * 0.02)
+                
+                if TITLE_SHADOW_ENABLE:
+                    b_draw.text(
+                        (sub_x + TITLE_SHADOW_OFFSET_X, sub_y + TITLE_SHADOW_OFFSET_Y),
+                        sub_str,
+                        fill=(*TITLE_SHADOW_COLOR, TITLE_SHADOW_ALPHA),
+                        font=font_sub
+                    )
+                b_draw.text((sub_x, sub_y), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
+            
+            if title_raw:
+                buf = BytesIO()
+                base_canvas.save(buf, format="PNG")
+                layers.append({"png": buf.getvalue(), "start": 0.05, "dir": "up", "cue": "pop", "role": "title"})
 
-        if title_raw:
-            buf = BytesIO()
-            base_canvas.save(buf, format="PNG")
-            layers.append({"png": buf.getvalue(), "start": 0.05, "dir": "up", "cue": "pop", "role": "title"})
 
     # 2. 图表/卡片依次果决弹出（按顶部配置的 CARD_TIMELINE_SPAN 均匀分配出场时间）
     usable_span = max(1.0, duration * CARD_TIMELINE_SPAN)

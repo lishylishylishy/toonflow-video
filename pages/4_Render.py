@@ -1927,7 +1927,7 @@ def _build_ready_scenes(records, caches):
         if not sfx_prompt or sfx_prompt.lower() == "none":
             sfx_status = "未设置环境音"
         else:
-            sfx_item = _cache_item(sfx_final_cache, idx, seq) or _cache_item(sfx_cache, idx, seq)
+            sfx_item = _cache_item(sfx_final_cache, cache_idx, seq) or _cache_item(sfx_cache, cache_idx, seq)
             sfx_data = _extract_binary(sfx_item, ("audio_bytes", "bytes", "data"))
             if sfx_data and not _valid_audio(sfx_data):
                 sfx_data = None

@@ -435,20 +435,18 @@ with c_btn:
                     old_sfx_by_seq = {}
                     for old_i, old_r in enumerate(old_records):
                         seq_norm = _norm_seq(old_r.get("序号", ""), old_i + 1)
-                        raw_seq = str(old_r.get("序号", old_i + 1)).strip() or str(old_i + 1)
-                        old_key = f"{old_i}_{raw_seq}"
-                        if old_key in st.session_state["sfx_cache"]:
-                            old_sfx_by_seq[seq_norm] = st.session_state["sfx_cache"][old_key]
+                        if old_i in st.session_state["sfx_cache"]:
+                            old_sfx_by_seq[seq_norm] = st.session_state["sfx_cache"][old_i]
                         elif old_i in st.session_state["sfx_final_cache"]:
                             old_sfx_by_seq[seq_norm] = st.session_state["sfx_final_cache"][old_i]
+
 
                     rebuilt_sfx = {}
                     rebuilt_sfx_final = {}
                     for new_i, new_r in enumerate(new_records):
                         seq_norm = _norm_seq(new_r.get("序号", ""), new_i + 1)
-                        raw_seq = str(new_r.get("序号", new_i + 1)).strip() or str(new_i + 1)
                         if seq_norm in old_sfx_by_seq:
-                            rebuilt_sfx[f"{new_i}_{raw_seq}"] = old_sfx_by_seq[seq_norm]
+                            rebuilt_sfx[int(new_i)] = old_sfx_by_seq[seq_norm]
                             rebuilt_sfx_final[int(new_i)] = old_sfx_by_seq[seq_norm]
 
                     st.session_state["sfx_cache"].clear()
@@ -530,7 +528,7 @@ if df is not None and not df.empty:
 # 分离需要调用 MMAudio 的任务（本地声学模式下全部本地生成，0 云端请求）
             mm_tasks = []
             if not use_builtin_fast:
-                for raw_idx, row in valid_rows.iterrows():
+                
                     seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
                     row_key = f"{raw_idx}_{seq}"
                     cn_desc = str(row["背景音"]).strip()
@@ -554,9 +552,10 @@ if df is not None and not df.empty:
             status = st.empty()
 
             for step_i, (raw_idx, row) in enumerate(valid_rows.iterrows()):
-                seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
-                row_key = f"{raw_idx}_{seq}"
-                cn_desc = str(row["背景音"]).strip()
+                    seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
+                    row_key = int(raw_idx)
+                    cn_desc = str(row["背景音"]).strip()
+
 
                 try:
                     dur = float(row.get("片段时长", 6.0))
@@ -621,7 +620,7 @@ if df is not None and not df.empty:
         ordered_items = []
         for raw_idx, row in valid_rows.iterrows():
             seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
-            row_key = f"{raw_idx}_{seq}"
+            row_key = int(raw_idx)
             if row_key in sfx_cache:
                 ordered_items.append(sfx_cache[row_key])
 
@@ -645,7 +644,7 @@ if df is not None and not df.empty:
 
         for raw_idx, row in valid_rows.iterrows():
             seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
-            row_key = f"{raw_idx}_{seq}"
+            row_key = int(raw_idx)
             cn_desc = str(row["背景音"]).strip()
             scene_desc = str(row.get("片段", "")).strip()
 

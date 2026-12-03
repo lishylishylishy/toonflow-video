@@ -914,8 +914,8 @@ with col_b:
 gen_mode = st.radio(
     st.markdown("### 1. 🎛️ 配音生成模式"),
     options=[
-        "🎯 逐镜独立生成（Motion 视频推荐 · 每句独立测量 100% 精确时长，支持单句重配）",
-        "🎭 连续同角色合并生成（原版短剧模式 · 连续同角色一次生成省 API 额度）",
+        "🎯 逐镜生成",
+        "🎭 连续角色合并",
     ],
     horizontal=True,
     key="voice_gen_mode_radio",

@@ -336,7 +336,7 @@ def get_gspread_client():
 
 
 def fetch_script_data(tab_name: str):
-    sheet_url = get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)
+    sheet_url = DEFAULT_SHEET_URL
     ws = get_gspread_client().open_by_url(sheet_url).worksheet(tab_name)
     all_values = ws.get_all_values()
     if not all_values or len(all_values) < 2:
@@ -418,7 +418,7 @@ def update_segment_durations(group_items: list[dict], wav_bytes: bytes, tab_name
     st.session_state["shared_script_df"] = pd.DataFrame(st.session_state.script_data)
 
     try:
-        sheet_url = get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)
+        sheet_url = DEFAULT_SHEET_URL
         ws = get_gspread_client().open_by_url(sheet_url).worksheet(tab_name)
         headers = [h.strip() for h in ws.row_values(1)]
         if "片段时长" in headers:
@@ -456,7 +456,7 @@ def fill_silent_durations(tab_name: str) -> int:
         _store["script_data"] = st.session_state.script_data
         st.session_state["shared_script_df"] = pd.DataFrame(st.session_state.script_data)
         try:
-            ws = get_gspread_client().open_by_url(get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)).worksheet(tab_name)
+            ws = get_gspread_client().open_by_url(DEFAULT_SHEET_URL).worksheet(tab_name)
             headers = [h.strip() for h in ws.row_values(1)]
             if "片段时长" in headers:
                 col = headers.index("片段时长") + 1
@@ -911,8 +911,10 @@ with col_b:
                 st.error(f"读取失败：{e}")
 
 # 生成模式切换（兼顾 Motion 精确时长 与 短剧同角色合并省额度）
+st.markdown("### 1. 🎛️ 选择API发送模式")
+
 gen_mode = st.radio(
-    st.markdown("### 1. 🎛️ 选择API发送模式"),
+    "选择 API 发送模式",
     options=[
         "🎯 逐镜生成",
         "🎭 连续角色合并",

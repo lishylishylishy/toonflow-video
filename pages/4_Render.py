@@ -1878,6 +1878,7 @@ def _build_ready_scenes(records, caches):
                     "group_id": group_id,
                     "start": float(segment_value["start"]),
                     "duration": float(segment_value["duration"]),
+                    "group_total": len(segments),  # 记录本组总片段数
                 })
 
     ready_scenes = []
@@ -1992,8 +1993,13 @@ def _build_ready_scenes(records, caches):
             voice_source_id = segment.get("group_id")
             voice_start = float(segment["start"])
             voice_duration = float(segment["duration"])
-            voice_status = f"✅ 合并配音（起点 {voice_start:.2f}s）"
+            # 本组>1个片段才是真合并；单片段本质就是独立配音
+            if segment.get("group_total", 1) > 1:
+                voice_status = "✅ 合并配音"
+            else:
+                voice_status = "✅ 独立配音"
         elif voice_text:
+
             voice_data = _extract_binary(voice_item, ("audio_bytes", "bytes", "data"))
             if voice_data:
                 voice_duration = float(voice_item.get("duration", 0) or 0) if isinstance(voice_item, dict) else 0.0

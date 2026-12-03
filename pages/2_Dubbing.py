@@ -908,7 +908,7 @@ with col_b:
 
 # 生成模式切换（兼顾 Motion 精确时长 与 短剧同角色合并省额度）
 gen_mode = st.radio(
-    "🎛️ 配音生成模式",
+    "### 1. 🎛️ 配音生成模式",
     options=[
         "🎯 逐镜独立生成（Motion 视频推荐 · 每句独立测量 100% 精确时长，支持单句重配）",
         "🎭 连续同角色合并生成（原版短剧模式 · 连续同角色一次生成省 API 额度）",
@@ -932,7 +932,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
         st.info("表格中没有检测到配音文字。")
     else:
         # 1. 按表格「配音人物」去重并严格绑定音色（保留全部 30 款男女角色音色）
-        st.markdown("### 1. 角色音色绑定（已按表格「配音人物」自动去重 · 含全部 30 款角色音色）")
+        st.markdown("### 2. 绑定角色音色")
         unique_chars = list(
             dict.fromkeys([
                 str(row.get("配音人物", "")).strip() or "旁白"
@@ -1002,7 +1002,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
 
         # 2. 一键批量生成
         st.markdown("---")
-        st.markdown("### 2. 生成配音")
+        st.markdown("### 3. 生成配音")
         st.caption(
             f"共 {len(all_segments)} 个片段，当前模式下已划分为 **{len(groups)} 组**（共消耗 **{len(groups)} 次 API 请求**，自动回写 `片段时长` 列）。"
         )
@@ -1083,7 +1083,7 @@ if "script_data" in st.session_state and st.session_state.script_data:
 
         # 3. 按分组展示明细，支持修改台词后单独覆盖重做
         st.markdown("---")
-        st.markdown("### 3. 配音分组明细（支持修改任意句子后单独覆盖重做）")
+        st.markdown("### 4. 配音分组明细（支持修改任意句子后单独覆盖重做）")
 
         for grp in groups:
             g_idx = grp["group_idx"]

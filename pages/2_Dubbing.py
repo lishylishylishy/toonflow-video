@@ -1074,13 +1074,6 @@ if "script_data" in st.session_state and st.session_state.script_data:
                     f"已成功生成 {len(st.session_state['audio_cache'])}/{len(groups)} 组配音文件，并同步更新 `{target_tab}` 的片段时长！"
                 )
 
-        if st.button("⏱️ 单独回填无配音片段时长（按视频/GIF实际时长）", use_container_width=True):
-            cnt = fill_silent_durations(target_tab)
-            st.success(f"已更新 {cnt} 个有时长素材的无配音片段！")
-            skipped = st.session_state.get("_silent_duration_skipped_count", 0)
-            if skipped:
-                st.info(f"另有 {skipped} 个片段没有检测到视频/GIF等有时长素材（例如静态图片），因此保留原时长，不进行估算。")
-
         # 3. 按分组展示明细，支持修改台词后单独覆盖重做
         st.markdown("---")
         st.markdown("### 4. 配音分组明细（支持修改任意句子后单独覆盖重做）")
@@ -1214,5 +1207,13 @@ if "script_data" in st.session_state and st.session_state.script_data:
             st.info(
                 "尚未生成任何音频，点击上方「一键生成全部」或「单独生成此组」后，此处将出现打包下载按钮。"
             )
+        
+    # 无论有没有配音文字，都允许单独回填无配音片段时长
+    if st.button("⏱️ 单独回填无配音片段时长（按视频/GIF实际时长）", use_container_width=True):
+        cnt = fill_silent_durations(target_tab)
+        st.success(f"已更新 {cnt} 个有时长素材的无配音片段！")
+        skipped = st.session_state.get("_silent_duration_skipped_count", 0)
+        if skipped:
+            st.info(f"另有 {skipped} 个片段没有检测到视频/GIF等有时长素材（例如静态图片），因此保留原时长，不进行估算。")
 else:
     st.info("请先在主页面拆解草稿，或点击上方「📥 从表格读取最新脚本」。")

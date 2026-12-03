@@ -414,16 +414,16 @@ with c_mode:
     )
     use_builtin_fast = sfx_engine.startswith("⚡")
 def _norm_seq(val, fallback: int) -> str:
-    raw = str(val).strip()
+    raw = str(val if val is not None else "").strip()
     if not raw:
         return str(fallback)
     try:
-        if float(raw).is_integer():
-            return str(int(float(raw)))
-    except ValueError:
+        number = float(raw)
+        if number.is_integer():
+            return str(int(number))
+    except (TypeError, ValueError):
         pass
     return raw
-
 
 with c_btn:
     st.write("")

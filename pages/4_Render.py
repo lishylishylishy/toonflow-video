@@ -1872,7 +1872,7 @@ def _build_ready_scenes(records, caches):
 
         # 独立配音优先；合并配音按 seq 标记切片。空配音文字始终强制静音，不读取残留缓存。
         voice_text = str(row.get("配音文字", "") or "").strip()
-        voice_item = _cache_item(voice_cache, idx, seq) if voice_text else None
+        voice_item = _cache_item(voice_cache, cache_idx, seq) if voice_text else None
         voice_data = None
         voice_duration = 0.0
         voice_source_bytes = None

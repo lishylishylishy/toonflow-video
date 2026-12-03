@@ -34,9 +34,18 @@ def get_global_store() -> dict:
 
 
 _store = get_global_store()
-for _k, _v in _store.items():
-    if _k not in st.session_state:
-        st.session_state[_k] = _v
+_SHARED_KEYS = (
+    "bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache",
+    "audio_cache", "voice_cache", "sfx_cache", "sfx_final_cache",
+)
+for _key in _SHARED_KEYS:
+    _state_value = st.session_state.get(_key)
+    _store_value = _store.get(_key)
+    if isinstance(_state_value, dict):
+        _store[_key] = _state_value
+    elif isinstance(_store_value, dict):
+        st.session_state[_key] = _store_value
+
 # ==============================================================================
 # ⚙️ 【全局配置区】
 # ==============================================================================
@@ -392,9 +401,6 @@ GEMINI_API_KEY = get_config([
     "api_key",
 ])
 
-st.session_state["sfx_cache"] = _store["sfx_cache"]
-st.session_state["sfx_final_cache"] = _store["sfx_final_cache"]
-
 c_tab, c_mode, c_btn = st.columns([1.2, 2.2, 1.1])
 with c_tab:
     target_tab = st.selectbox("📑 目标工作表", options=["motion-Script", "toonflow-story-Script"], index=0)
@@ -518,8 +524,8 @@ if df is not None and not df.empty:
         valid_rows = edited_df[valid_mask].copy()
         st.info(f"共检测到 **{len(valid_rows)}** 条有效音效需求（已自动跳过 `none` 静音镜头）。")
 
-        # 1. 一键批量生成全部音效
-                if st.button(
+       # 1. 一键批量生成全部音效
+        if st.button(
             f"🚀 一键生成全部 {len(valid_rows)} 条音效",
             type="primary",
             use_container_width=True,
@@ -608,8 +614,7 @@ if df is not None and not df.empty:
                 progress.progress((step_i + 1) / len(valid_rows))
             status.success("✅ 全部音效已生成并缓存在内存中，可直接前往最终成片页合成视频！")
             st.rerun()
-
-
+            
         # 2. 备用打包下载按钮（低调次级样式，不干扰全自动流程）
         sfx_cache = st.session_state["sfx_cache"]
         ordered_items = []

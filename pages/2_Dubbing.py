@@ -1187,14 +1187,6 @@ if "script_data" in st.session_state and st.session_state.script_data:
                                     st.rerun()
                                 else:
                                     st.error(f"生成失败: {wav_data}")
-                                    
-# 无论有没有配音文字，都允许单独回填无配音片段时长
-    if st.button("⏱️ 单独回填无配音片段时长（按视频/GIF实际时长）", use_container_width=True):
-        cnt = fill_silent_durations(target_tab)
-        st.success(f"已更新 {cnt} 个有时长素材的无配音片段！")
-        skipped = st.session_state.get("_silent_duration_skipped_count", 0)
-        if skipped:
-            st.info(f"另有 {skipped} 个片段没有检测到视频/GIF等有时长素材（例如静态图片），因此保留原时长，不进行估算。")
             
         # 4. 纯本地一键打包下载（0 次 API 请求）
         st.markdown("---")

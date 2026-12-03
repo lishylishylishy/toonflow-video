@@ -912,7 +912,7 @@ with col_b:
 
 # 生成模式切换（兼顾 Motion 精确时长 与 短剧同角色合并省额度）
 gen_mode = st.radio(
-    st.markdown("### 1. 🎛️ 配音生成模式"),
+    st.markdown("### 1. 🎛️ 选择API发送模式"),
     options=[
         "🎯 逐镜生成",
         "🎭 连续角色合并",

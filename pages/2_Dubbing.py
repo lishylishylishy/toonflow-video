@@ -756,18 +756,17 @@ if not st.session_state.get("script_data") and _store.get("script_data"):
 if "char_voice_binding" not in st.session_state:
     st.session_state["char_voice_binding"] = {}
 
-
 def _norm_seq(val, fallback: int) -> str:
-    raw = str(val).strip()
+    raw = str(val if val is not None else "").strip()
     if not raw:
         return str(fallback)
     try:
-        if float(raw).is_integer():
-            return str(int(float(raw)))
-    except ValueError:
+        number = float(raw)
+        if number.is_integer():
+            return str(int(number))
+    except (TypeError, ValueError):
         pass
     return raw
-
 
 col_m, col_t, col_b = st.columns([2, 1.3, 1.2])
 with col_m:
@@ -925,16 +924,13 @@ with col_b:
                         old_sfx_by_seq = {}
                         for old_i, old_r in enumerate(old_records):
                             seq_norm = _norm_seq(old_r.get("序号", ""), old_i + 1)
-                            raw_seq = str(old_r.get("序号", old_i + 1)).strip() or str(old_i + 1)
-                            old_k = f"{old_i}_{raw_seq}"
-                            if old_k in _store["sfx_cache"]:
-                                old_sfx_by_seq[seq_norm] = _store["sfx_cache"][old_k]
+                            if old_i in _store["sfx_cache"]:
+                                old_sfx_by_seq[seq_norm] = _store["sfx_cache"][old_i]
                         rebuilt_sfx = {}
                         for new_i, new_r in enumerate(new_records):
                             seq_norm = _norm_seq(new_r.get("序号", ""), new_i + 1)
-                            raw_seq = str(new_r.get("序号", new_i + 1)).strip() or str(new_i + 1)
                             if seq_norm in old_sfx_by_seq:
-                                rebuilt_sfx[f"{new_i}_{raw_seq}"] = old_sfx_by_seq[seq_norm]
+                                rebuilt_sfx[int(new_i)] = old_sfx_by_seq[seq_norm]
                         _store["sfx_cache"].clear()
                         _store["sfx_cache"].update(rebuilt_sfx)
                         st.session_state["sfx_cache"] = _store["sfx_cache"]

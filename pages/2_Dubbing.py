@@ -247,12 +247,6 @@ def get_wav_duration(wav_bytes: bytes) -> float:
     except Exception:
         pass
     return 0.0
-
-
-def _animated_image_duration(image_bytes: bytes) -> float:
-    """读取 GIF/动态 WebP 等动画图片所有帧的总时长；静态图片返回 0。"""
-    if not image_bytes:
-        return 0.0
     try:
         from PIL import Image as PILImage
         with PILImage.open(BytesIO(image_bytes)) as im:
@@ -469,38 +463,8 @@ def update_segment_durations(group_items: list[dict], wav_bytes: bytes, tab_name
             ws.batch_update(updates)
     except Exception as e:
         st.warning(f"音频已生成，但同步写入 Google 表格「片段时长」失败：{e}")
-
     return markers
 
-def fill_silent_durations(tab_name: str) -> int:
-    """无配音片段：只读取视频/GIF 等有时长素材的真实时长；静态图片不估算、不覆盖。"""
-    updates = []
-    skipped = 0
-    for idx, row in enumerate(st.session_state.get("script_data", [])):
-        if not str(row.get("配音文字", "")).strip():
-            # 本镜当前明确不配音：清除可能遗留的旧逐镜配音缓存，避免 Render 误播旧声音。
-            st.session_state.get("voice_cache", {}).pop(idx, None)
-            dur = get_silent_scene_media_duration(row, idx)
-            if dur <= 0:
-                # 静态图片、dark_grid 或没有找到时长素材：保留原表格值，不再按标题字数猜测。
-                skipped += 1
-                continue
-            dur = round(dur, 2)
-            row["片段时长"] = dur
-            updates.append((idx, dur))
-    if updates:
-        _store["script_data"] = st.session_state.script_data
-        st.session_state["shared_script_df"] = pd.DataFrame(st.session_state.script_data)
-        try:
-            ws = get_gspread_client().open_by_url(get_config(["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], DEFAULT_SHEET_URL)).worksheet(tab_name)
-            headers = [h.strip() for h in ws.row_values(1)]
-            if "片段时长" in headers:
-                col = headers.index("片段时长") + 1
-                ws.batch_update([{"range": _cell_a1(i + 2, col), "values": [[d]]} for i, d in updates])
-        except Exception as e:
-            st.warning(f"无配音时长写入表格失败：{e}")
-    st.session_state["_silent_duration_skipped_count"] = skipped
-    return len(updates)
 def group_segments(segments: list[dict], split_every_line: bool) -> list[dict]:
     """生成配音组。
 
@@ -983,15 +947,6 @@ active_voice_dict = SPEECHIFY_VOICES if is_speechify_model else GEMINI_VOICES
 active_api_key = SPEECHIFY_API_KEY if is_speechify_model else GEMINI_API_KEY
 active_key_name = "Speechify_API_KEY" if is_speechify_model else "Gemini API Key"
 if "script_data" in st.session_state and st.session_state.script_data:
-    # 放在页面内容前部，确保无论是否存在配音文字，此按钮都可见；
-    # 页面布局上也位于后面的“一键打包下载”按钮之前。
-    if st.button("⏱️ 单独回填无配音片段时长（按视频/GIF实际时长）", use_container_width=True):
-        cnt = fill_silent_durations(target_tab)
-        st.success(f"已更新 {cnt} 个有时长素材的无配音片段！")
-        skipped = st.session_state.get("_silent_duration_skipped_count", 0)
-        if skipped:
-            st.info(f"另有 {skipped} 个片段没有检测到视频/GIF等有时长素材（例如静态图片），因此保留原时长，不进行估算。")
-
     dubbing_lines = [
         (raw_idx, row)
         for raw_idx, row in enumerate(st.session_state.script_data)
@@ -1138,7 +1093,6 @@ if "script_data" in st.session_state and st.session_state.script_data:
                         )
                         time.sleep(21)
 
-                fill_silent_durations(target_tab)
                 status.text("全部生成并缓存在网页中！")
                 st.success(
                     f"已成功生成 {len(st.session_state['audio_cache'])}/{len(groups)} 组配音文件，并同步更新 `{target_tab}` 的片段时长！"

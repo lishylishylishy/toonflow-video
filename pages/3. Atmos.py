@@ -519,18 +519,18 @@ if df is not None and not df.empty:
         st.info(f"共检测到 **{len(valid_rows)}** 条有效音效需求（已自动跳过 `none` 静音镜头）。")
 
         # 1. 一键批量生成全部音效
-        if st.button(
+                if st.button(
             f"🚀 一键生成全部 {len(valid_rows)} 条音效",
             type="primary",
             use_container_width=True,
             disabled=len(valid_rows) == 0,
         ):
-# 分离需要调用 MMAudio 的任务（本地声学模式下全部本地生成，0 云端请求）
+            # 分离需要调用 MMAudio 的任务（本地声学模式下全部本地生成，0 云端请求）
             mm_tasks = []
             if not use_builtin_fast:
-                
+                for raw_idx, row in valid_rows.iterrows():
                     seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
-                    row_key = f"{raw_idx}_{seq}"
+                    row_key = int(raw_idx)
                     cn_desc = str(row["背景音"]).strip()
                     mm_tasks.append({
                         "id": row_key,
@@ -550,20 +550,16 @@ if df is not None and not df.empty:
 
             progress = st.progress(0)
             status = st.empty()
-
             for step_i, (raw_idx, row) in enumerate(valid_rows.iterrows()):
-                    seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
-                    row_key = int(raw_idx)
-                    cn_desc = str(row["背景音"]).strip()
-
-
+                seq = str(row.get("序号", raw_idx + 1)).strip() or str(raw_idx + 1)
+                row_key = int(raw_idx)
+                cn_desc = str(row["背景音"]).strip()
                 try:
                     dur = float(row.get("片段时长", 6.0))
                 except (ValueError, TypeError):
                     dur = 6.0
                 dur = max(1.0, min(20.0, dur))
-
-# 本地代码声学合成
+                # 本地代码声学合成
                 builtin_wav = synthesize_procedural_sfx(cn_desc, dur) if use_builtin_fast else None
                 if builtin_wav:
                     fname = f"片段{seq}_声学_{safe_filename(cn_desc)}.wav"
@@ -609,11 +605,10 @@ if df is not None and not df.empty:
                         st.session_state["sfx_final_cache"][int(raw_idx)] = item_data
                     except Exception as e:
                         st.error(f"片段 {seq} 生成失败：{e}")
-
                 progress.progress((step_i + 1) / len(valid_rows))
-
             status.success("✅ 全部音效已生成并缓存在内存中，可直接前往最终成片页合成视频！")
             st.rerun()
+
 
         # 2. 备用打包下载按钮（低调次级样式，不干扰全自动流程）
         sfx_cache = st.session_state["sfx_cache"]

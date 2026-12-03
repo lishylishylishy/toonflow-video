@@ -71,11 +71,11 @@ TTS_MODELS = {
 
 # 2. Speechify 专用音色（修复了重名覆盖问题）
 SPEECHIFY_VOICES = {
-    "Speechify（女·粤语｜Ka-Yan）": "Ka-Yan"
-    "Speechify（男·粤语｜chun-kit）": "chun-kit",
-    "Speechify（女·国语mean｜nanxu）": "nanxu",
-    "Speechify（女·国语正经｜tinglan）": "tinglan",
-    "Speechify（男·国语｜yanchuan）": "yanchuan",
+    "女·粤语｜Ka-Yan）": "ka-yan",
+    "男·粤语｜chun-kit）": "chun-kit",
+    "女·国语mean｜nanxu）": "nanxu",
+    "女·国语正经｜tinglan）": "tinglan",
+    "男·国语｜yanchuan）": "yanchuan",
 }
 
 # 3. Gemini 专用音色

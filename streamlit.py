@@ -2,13 +2,10 @@ from io import BytesIO
 import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
-
-
 def _patch_canvas_bg():
     import streamlit.elements.image as st_image
     if getattr(st_image, "_canvas_bg_patched", False):
         return
-
     def _compat_image_to_url(image, width=-1, clamp=True, channels="RGB", output_format="PNG", image_id=""):
         try:
             from streamlit.elements.lib.image_utils import image_to_url as _fn
@@ -29,11 +26,8 @@ def _patch_canvas_bg():
             image.save(buf, format="PNG")
             raw = buf.getvalue()
         return get_instance().media_file_mgr.add(raw, "image/png", str(image_id or "canvas_bg"))
-
     st_image.image_to_url = _compat_image_to_url
     st_image._canvas_bg_patched = True
-
-
 try:
     _patch_canvas_bg()
     from streamlit_drawable_canvas import st_canvas
@@ -48,8 +42,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
-
 @st.cache_resource
 def get_global_store() -> dict:
     return {
@@ -65,8 +57,6 @@ def get_global_store() -> dict:
         "sfx_final_cache": {},
         "final_rendered_mp4": None,
     }
-
-
 _store = get_global_store()
 _store.setdefault("scene_cache_meta", {})  # 兼容旧版本 cache_resource 对象
 # 跨页面以 session_state 为当前会话的共享缓存入口；各页面的 cache_resource
@@ -86,7 +76,6 @@ if isinstance(st.session_state.get("script_data"), list) and st.session_state.ge
     _store["script_data"] = st.session_state["script_data"]
 elif _store.get("script_data"):
     st.session_state["script_data"] = _store["script_data"]
-
 import json
 import base64
 import hashlib
@@ -101,14 +90,48 @@ import requests
 from urllib.parse import quote, unquote
 
 # ==============================================================================
-# ⚙️ 【全局配置区】
+# ⚙️ 【全局画面配置区】（与 Render 页参数一一对应，同步修改即可保持效果一致）
+# ==============================================================================
+# 1. 字体文件
+FONT_FILE_TITLE = "SUPERheavy.ttf"
+FONT_FILE_BODY = "heavyPOP.ttf"
+CHARACTER_DIR = os.path.join("assets", "characters")
+
+# 2. 配色
+COLOR_TITLE_MAIN = (255, 255, 255)
+COLOR_TITLE_HIGHLIGHT = (250, 204, 21)
+COLOR_SUBTITLE = (220, 230, 245)
+COLOR_THEME_PRIMARY = (56, 142, 245)
+COLOR_THEME_ACCENT = (245, 166, 35)
+
+# 3. 字号比例（按画面高度百分比）
+TITLE_FONT_RATIO = 0.068
+SUBTITLE_FONT_RATIO = 0.035
+BUBBLE_FONT_RATIO = 0.040
+CARD_FONT_RATIO = 0.040
+TIMELINE_DESC_RATIO = 0.035
+
+# 4. 标题效果
+TITLE_SHADOW_ENABLE = True
+TITLE_SHADOW_OFFSET_X = 2
+TITLE_SHADOW_OFFSET_Y = 3
+TITLE_SHADOW_COLOR = (0, 0, 0)
+TITLE_SHADOW_ALPHA = 180
+TITLE_AUTO_WRAP = True
+TITLE_MAX_WIDTH_RATIO = 0.75
+BUBBLE_TITLE_MAX_WIDTH_RATIO = 0.7
+
+# 5. 人物避让图表
+CHART_AVOID_CHAR_ENABLE = True
+CHART_AVOID_CHAR_RATIO = 0.20
+
+# ==============================================================================
+# ⚙️ 【原有全局配置区】
 # ==============================================================================
 SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
 SHEET_EMBED_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/htmlview"
-
 TAB_NAME_MOTION = "motion-Script"
 TAB_NAME_PROMPT = "prompt"
-CHARACTER_DIR = os.path.join("assets", "characters")
 
 # ------------------------------------------------------------------------------
 # API 凭据名称（密钥值仍放在 Streamlit Secrets，不要写进 GitHub）
@@ -117,7 +140,6 @@ GCP_SERVICE_ACCOUNT_SECRET_KEYS = ("GCP_SA_KEY", "gcp_sa_key")
 GEMINI_API_KEY_SECRET_KEYS = ("GEMINI_API_KEY", "gemini_api_key", "GOOGLE_API_KEY")
 MODELSCOPE_API_KEY_SECRET_KEYS = ("MODELSCOPE_API_KEY", "MODELSCOPE_TOKEN", "modelscope_api_key", "MODELSCOPE_KEY")
 PIXABAY_API_KEY_SECRET_KEYS = ("PIXABAY_API_KEY", "PIXABAY_KEY", "PEXELS_API_KEY", "PX_API_KEY")
-
 # Google Sheets 继续使用原来的 GCP_SA_KEY 服务账号；
 # Google Drive 素材读写改由个人 Gmail 授权的 Apps Script Web App 代办。
 # GEMINI_API_KEY 只用于 Gemini 模型请求。
@@ -125,7 +147,6 @@ GOOGLE_API_SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
 ]
-
 # ------------------------------------------------------------------------------
 # Google Drive 素材持久化配置（通过 Apps Script 操作个人 My Drive）
 # ------------------------------------------------------------------------------
@@ -134,7 +155,6 @@ DRIVE_BRIDGE_URL = "https://script.google.com/macros/s/AKfycbxBqwLwcb6ibOYQQbZws
 DRIVE_BRIDGE_TOKEN_SECRET_KEYS = ("STREAMLIT_DRIVE_TOKEN", "streamlit_drive_token")
 DRIVE_BRIDGE_MAX_FILE_BYTES = 30 * 1024 * 1024  # 与 Code.gs 中的 MAX_FILE_BYTES 保持一致
 MEDIA_CACHE_DIR = os.path.join(os.getcwd(), "media_cache")
-
 MOTION_HEADERS = [
     "序号",
     "片段",
@@ -150,20 +170,16 @@ MOTION_HEADERS = [
     "配音文字",
     "背景音",
 ]
-
 RECOMMENDED_MODELS = {
     "gemini-3.5-flash-lite": "⚡ gemini-3.5-flash-lite (推荐！)",
     "gemini-3.1-flash-lite": "⚡ gemini-3.1-flash-lite (额度大！)",
     "gemini-3.8-flash": "🧠 gemini-3.8-flash (最新性能王！)",
 }
-
 MODELSCOPE_IMG_MODELS = {
     "Tongyi-MAI/Z-Image-Turbo": "⚡ Z-Image-Turbo（魔搭 · 极速出图）",
     "Qwen/Qwen-Image-2512": "🎨 Qwen-Image-2512（魔搭 · 高清精绘）",
     "black-forest-labs/FLUX.1-dev": "✨ FLUX.1-dev（魔搭 · 质感插画）",
 }
-
-
 def get_secret_multi(keys: list[str], default=""):
     for k in keys:
         try:
@@ -174,8 +190,6 @@ def get_secret_multi(keys: list[str], default=""):
         if os.getenv(k):
             return os.getenv(k).strip()
     return default
-
-
 def find_chinese_font_path() -> str | None:
     """递归扫描 assets/ 及根目录下的所有字体文件（无视文件夹大小写）"""
     for root_dir in ["assets", "."]:
@@ -186,23 +200,26 @@ def find_chinese_font_path() -> str | None:
                 if fname.lower().endswith((".ttf", ".otf", ".ttc")):
                     return os.path.join(dirpath, fname)
     return None
-
-
-def get_chinese_font(size: int):
+def get_chinese_font(size: int, is_title: bool = False):
     font_path = find_chinese_font_path()
     if font_path:
         try:
+            target = FONT_FILE_TITLE if is_title else FONT_FILE_BODY
+            for root_dir in ["assets", "."]:
+                if not os.path.exists(root_dir):
+                    continue
+                for dirpath, _, filenames in os.walk(root_dir):
+                    for fname in filenames:
+                        if fname.lower() == target.lower():
+                            return ImageFont.truetype(os.path.join(dirpath, fname), size=size)
             return ImageFont.truetype(font_path, size=size)
         except Exception:
             pass
     return ImageFont.load_default(size=size)
-
-
 def scan_available_characters() -> tuple[list[str], str]:
     """自动扫描 assets/characters/ 目录，返回可用角色-表情列表"""
     if not os.path.exists(CHARACTER_DIR):
         return [], "暂无预设人物图片（请留空出场人物字段）"
-
     available_items = []
     for char_name in sorted(os.listdir(CHARACTER_DIR)):
         char_path = os.path.join(CHARACTER_DIR, char_name)
@@ -212,12 +229,9 @@ def scan_available_characters() -> tuple[list[str], str]:
             if fname.lower().endswith((".gif", ".png", ".webp")):
                 expr_name = os.path.splitext(fname)[0]
                 available_items.append(f"{char_name}-{expr_name}")
-
     if not available_items:
         return [], "暂无预设人物图片（请留空出场人物字段）"
     return available_items, "、".join(available_items)
-
-
 def get_gcp_credentials():
     """创建原有 Google 服务账号凭据，仅供 Google Sheets 等原有服务使用。"""
     gcp_key_str = get_secret_multi(GCP_SERVICE_ACCOUNT_SECRET_KEYS)
@@ -232,12 +246,8 @@ def get_gcp_credentials():
         creds_info,
         scopes=GOOGLE_API_SCOPES,
     )
-
-
 def get_gspread_client():
     return gspread.authorize(get_gcp_credentials())
-
-
 def safe_get_sheet_records(ws):
     all_values = ws.get_all_values()
     if not all_values or len(all_values) < 2:
@@ -253,8 +263,6 @@ def safe_get_sheet_records(ws):
                 item[h] = row[idx] if idx < len(row) else ""
         records.append(item)
     return records
-
-
 @st.cache_data(ttl=60)
 def fetch_prompts_from_sheet():
     try:
@@ -269,22 +277,16 @@ def fetch_prompts_from_sheet():
         return prompts if prompts else {"默认": "请在 prompt 表格中添加数据。"}
     except Exception as e:
         return {"读取错误": f"读取 prompt 表格失败: {e}"}
-
-
 def fetch_motion_records_uncached():
     """不经过 Streamlit 数据缓存，直接读取 Google motion-Script 工作表。"""
     gc = get_gspread_client()
     sh = gc.open_by_url(SHEET_EDIT_URL)
     ws = sh.worksheet(TAB_NAME_MOTION)
     return safe_get_sheet_records(ws)
-
-
 @st.cache_data(ttl=10, show_spinner=False)
 def fetch_motion_records(_force_refresh_token: int = 0):
     # 保留旧版本参数签名，兼容其他页面/旧调用方式；主动刷新仍使用 .clear() 或 uncached 函数。
     return fetch_motion_records_uncached()
-
-
 def normalize_scene_seq(value) -> str:
     """统一序号格式，避免 2、2.0 被视为两个不同镜头。"""
     raw = str(value if value is not None else "").strip()
@@ -297,46 +299,37 @@ def normalize_scene_seq(value) -> str:
     except (TypeError, ValueError):
         pass
     return raw
-
-
 def update_motion_row_by_seq(seq: str, fields: dict) -> int:
     """只按“序号”定位并更新 motion-Script 中唯一匹配的那一行。"""
     target_seq = normalize_scene_seq(seq)
     if not target_seq:
         raise ValueError("当前镜头缺少有效的“序号”，无法定位 Google 表格行。")
-
     gc = get_gspread_client()
     sh = gc.open_by_url(SHEET_EDIT_URL)
     ws = sh.worksheet(TAB_NAME_MOTION)
     all_values = ws.get_all_values()
     if not all_values:
         raise RuntimeError("motion-Script 工作表为空，找不到表头。")
-
     headers = [str(h).strip() for h in all_values[0]]
     if "序号" not in headers:
         raise RuntimeError("motion-Script 表格中找不到“序号”列。")
     seq_col = headers.index("序号")
-
     matched_rows = []
     for sheet_row_no, row_values in enumerate(all_values[1:], start=2):
         current_seq = row_values[seq_col] if seq_col < len(row_values) else ""
         if normalize_scene_seq(current_seq) == target_seq:
             matched_rows.append((sheet_row_no, row_values))
-
     if not matched_rows:
         raise RuntimeError(f"Google 表格中找不到序号为 {target_seq} 的镜头。")
     if len(matched_rows) > 1:
         raise RuntimeError(f"Google 表格中存在多个序号为 {target_seq} 的镜头。请先确保“序号”唯一，避免更新错行。")
-
     sheet_row_no, _old_values = matched_rows[0]
-
     def _column_letter(n: int) -> str:
         result = ""
         while n:
             n, rem = divmod(n - 1, 26)
             result = chr(65 + rem) + result
         return result
-
     # 序号只读：网页按钮永远不修改该列；只更新明确允许编辑的其他列。
     update_cells = []
     for field_name, field_value in fields.items():
@@ -352,8 +345,6 @@ def update_motion_row_by_seq(seq: str, fields: dict) -> int:
     ws.batch_update(update_cells, value_input_option="RAW")
     fetch_motion_records.clear()
     return sheet_row_no
-
-
 # ==============================================================================
 # 🤖 【第一阶段：Gemini 解析草稿写入 Google 表格】
 # ==============================================================================
@@ -361,7 +352,6 @@ def call_gemini_json(prompt_text, model_name):
     gemini_key = get_secret_multi(GEMINI_API_KEY_SECRET_KEYS)
     if not gemini_key:
         raise RuntimeError("未配置 GEMINI_API_KEY")
-
     payload = {
         "contents": [{"parts": [{"text": prompt_text}]}],
         "generationConfig": {"response_mime_type": "application/json"},
@@ -389,7 +379,6 @@ def call_gemini_json(prompt_text, model_name):
             break
     if res is None or res.status_code != 200:
         raise RuntimeError("模型无响应")
-
     text_content = res.json()["candidates"][0]["content"]["parts"][0]["text"]
     start_idx, end_idx = text_content.find("{"), text_content.rfind("}")
     if start_idx == -1:
@@ -402,18 +391,14 @@ def call_gemini_json(prompt_text, model_name):
         else text_content
     )
     return json.loads(clean_json)
-
-
 def process_and_append_motion(raw_text, selected_prompt, model_name):
     gc = get_gspread_client()
     sh = gc.open_by_url(SHEET_EDIT_URL)
     st.toast("⏳ 正在请求 AI 拆解 Motion 分镜...")
-
     _, char_prompt_str = scan_available_characters()
     injected_prompt = selected_prompt.replace("{AVAILABLE_CHARACTERS}", char_prompt_str)
     final_prompt = f"{injected_prompt}\n\n【草稿文案内容】：\n{raw_text}"
     result_data = call_gemini_json(final_prompt, model_name)
-
     motion_new = (
         result_data.get("motion_script")
         or result_data.get("motion-Script")
@@ -422,7 +407,6 @@ def process_and_append_motion(raw_text, selected_prompt, model_name):
     )
     if not motion_new:
         raise RuntimeError("AI 未返回有效的分镜列表，请检查 Prompt 格式。")
-
     try:
         ws_motion = sh.worksheet(TAB_NAME_MOTION)
         if not ws_motion.row_values(1):
@@ -430,14 +414,11 @@ def process_and_append_motion(raw_text, selected_prompt, model_name):
     except Exception:
         ws_motion = sh.add_worksheet(title=TAB_NAME_MOTION, rows="100", cols="20")
         ws_motion.append_row(MOTION_HEADERS)
-
     rows_to_add = [
         [str(item.get(col, "")) for col in MOTION_HEADERS] for item in motion_new
     ]
     ws_motion.append_rows(rows_to_add)
     fetch_motion_records.clear()
-
-
 # ==============================================================================
 # 🎥 【Pexels 视频检索 & 魔搭生图 & 三层画面合成引擎】
 # ==============================================================================
@@ -461,8 +442,6 @@ def extract_first_frame_ffmpeg(video_bytes: bytes) -> bytes:
             os.remove(vid_path)
         if os.path.exists(img_path):
             os.remove(img_path)
-
-
 def fetch_pexels_video(query: str, api_key: str, orientation: str = "landscape", pick_offset: int = 0) -> tuple[bytes, bytes]:
     """检索 Pixabay 视频（https://pixabay.com/api/videos/），返回 (mp4_bytes, first_frame_jpg_bytes)"""
     clean_query = re.sub(r"^px\s*[:：]\s*", "", query.strip(), flags=re.IGNORECASE)
@@ -477,37 +456,28 @@ def fetch_pexels_video(query: str, api_key: str, orientation: str = "landscape",
     resp = requests.get(url, params=params, timeout=25)
     if resp.status_code != 200:
         raise RuntimeError(f"Pixabay 接口报错 ({resp.status_code}): {resp.text}")
-
     hits = resp.json().get("hits", [])
     if not hits:
         raise RuntimeError(f"Pixabay 未检索到关键词 '{clean_query}' 的相关视频，请换个英文词重试。")
-
     chosen_video = hits[pick_offset % len(hits)]
     videos_dict = chosen_video.get("videos", {})
-
     # 优先取 medium (720p/1080p) 或 large 高清 MP4 流，兼顾清晰度与下载速度
     download_url = ""
     for quality in ("medium", "large", "small"):
         if videos_dict.get(quality, {}).get("url"):
             download_url = videos_dict[quality]["url"]
             break
-
     if not download_url:
         raise RuntimeError("所选 Pixabay 条目无可用 MP4 链接")
-
     vid_resp = requests.get(download_url, timeout=45)
     if vid_resp.status_code != 200:
         raise RuntimeError("Pixabay 视频文件下载失败")
-
     mp4_bytes = vid_resp.content
     try:
         frame_bytes = extract_first_frame_ffmpeg(mp4_bytes)
     except Exception:
         frame_bytes = b""
-
     return mp4_bytes, frame_bytes
-
-
 def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: str = "1280x720") -> bytes:
     url = "https://api-inference.modelscope.cn/v1/images/generations"
     headers = {
@@ -523,16 +493,13 @@ def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: st
     resp = requests.post(url, headers=headers, json=payload, timeout=30)
     if resp.status_code != 200:
         raise RuntimeError(f"魔搭接口报错 ({resp.status_code}): {resp.text}")
-
     data = resp.json()
     if "images" in data and data["images"]:
         img_url = data["images"][0]["url"]
         return requests.get(img_url, timeout=30).content
-
     task_id = data.get("task_id")
     if not task_id:
         raise RuntimeError(f"未获取到任务 ID: {data}")
-
     task_url = f"https://api-inference.modelscope.cn/v1/tasks/{task_id}"
     poll_headers = {
         "Authorization": f"Bearer {api_key}",
@@ -549,8 +516,6 @@ def call_modelscope_image(prompt: str, model_id: str, api_key: str, size_str: st
         elif status == "FAILED":
             raise RuntimeError(f"魔搭生图任务失败: {t_data}")
     raise RuntimeError("魔搭生图超时（超过 60 秒）")
-
-
 def create_dark_grid_bg(width: int, height: int) -> Image.Image:
     img = Image.new("RGB", (width, height), color=(15, 20, 28))
     draw = ImageDraw.Draw(img)
@@ -561,58 +526,91 @@ def create_dark_grid_bg(width: int, height: int) -> Image.Image:
         draw.line([(0, y), (width, y)], fill=(26, 34, 46), width=1)
     return img
 
+def _wrap_title_text(text: str, font, max_width: int) -> list[str]:
+    """标题自动换行，保留 [高亮] 标记语法，支持表格内手动换行"""
+    if not text or max_width <= 0:
+        return [text]
+    lines = []
+    current_line = ""
+    current_width = 0
+    i = 0
+    while i < len(text):
+        if text[i] == '[':
+            end = text.find(']', i)
+            if end != -1:
+                current_line += text[i:end+1]
+                i = end + 1
+                continue
+        ch = text[i]
+        ch_bbox = font.getbbox(ch)
+        ch_w = ch_bbox[2] - ch_bbox[0]
+        if current_width + ch_w > max_width and current_line:
+            lines.append(current_line)
+            current_line = ""
+            current_width = 0
+        current_line += ch
+        current_width += ch_w
+        i += 1
+    if current_line:
+        lines.append(current_line)
+    return lines
 
 def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char_pos: str):
     if not chart_type or chart_type == "none" or not chart_data.strip():
         return
-
     w, h = canvas.size
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
+    font_md = get_chinese_font(int(h * BUBBLE_FONT_RATIO))
+    font_sm = get_chinese_font(int(h * CARD_FONT_RATIO))
+    font_xs = get_chinese_font(int(h * TIMELINE_DESC_RATIO))
 
-    font_md = get_chinese_font(int(h * 0.036))
-    font_sm = get_chinese_font(int(h * 0.026))
-    font_xs = get_chinese_font(int(h * 0.022))
-
-    area_left = int(w * 0.34) if char_pos == "left" else int(w * 0.07)
-    area_right = int(w * 0.66) if char_pos == "right" else int(w * 0.93)
+    # 图表可用区域：有人物时自动避让对应侧边，所有图表类型统一复用
+    if CHART_AVOID_CHAR_ENABLE and char_pos == "left":
+        area_left = int(w * CHART_AVOID_CHAR_RATIO)
+    else:
+        area_left = int(w * 0.07)
+    if CHART_AVOID_CHAR_ENABLE and char_pos == "right":
+        area_right = int(w * (1.0 - CHART_AVOID_CHAR_RATIO))
+    else:
+        area_right = int(w * 0.93)
     area_w = area_right - area_left
 
     if chart_type == "bubble":
         text = chart_data.strip()
-        bx = int(w * 0.55) if char_pos != "right" else int(w * 0.12)
-        by = int(h * 0.14)
-        bw = max(260, len(text) * int(h * 0.042) + 60)
+        center_x = (area_left + area_right) // 2
+        text_w = font_md.getbbox(text)[2] - font_md.getbbox(text)[0]
+        bw = max(int(w * 0.16), text_w + 60)
         bh = int(h * 0.085)
-        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(217, 145, 38, 240))
-        draw.text((bx + 30, by + int(bh * 0.24)), text, fill=(255, 255, 255, 255), font=font_md)
+        bx = center_x - bw // 2
+        by = int(h * 0.54)
+        draw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=bh // 2, fill=(*COLOR_THEME_ACCENT, 240))
+        draw.text((bx + 30, by + int(bh * 0.24)), text, fill=(*COLOR_TITLE_MAIN, 255), font=font_md)
         canvas.alpha_composite(overlay)
         return
-
     if chart_type == "timeline":
         items = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
         if not items:
             return
         cy = int(h * 0.56)
-        draw.line([(area_left + 40, cy), (area_right - 40, cy)], fill=(56, 142, 245, 230), width=6)
+        draw.line([(area_left + 40, cy), (area_right - 40, cy)], fill=(*COLOR_THEME_PRIMARY, 230), width=6)
         count = len(items)
         step = (area_w - 120) // max(1, count - 1) if count > 1 else 0
         for i, (t_node, desc) in enumerate(items):
             px = area_left + 60 + (i * step if count > 1 else (area_w - 120) // 2)
-            draw.ellipse([px - 14, cy - 14, px + 14, cy + 14], fill=(245, 166, 35, 255), outline=(255, 255, 255, 255), width=3)
-            draw.text((px - 55, cy - int(h * 0.08)), t_node.strip(), fill=(250, 204, 21, 255), font=font_sm)
+            draw.ellipse([px - 14, cy - 14, px + 14, cy + 14], fill=(*COLOR_THEME_ACCENT, 255), outline=(255, 255, 255, 255), width=3)
+            draw.text((px - 55, cy - int(h * 0.08)), t_node.strip(), fill=(*COLOR_TITLE_HIGHLIGHT, 255), font=font_sm)
             card_w = min(230, int(area_w / count) - 16)
             draw.rounded_rectangle(
                 [px - card_w // 2, cy + 28, px + card_w // 2, cy + 105],
                 radius=10,
                 fill=(18, 25, 38, 205),
-                outline=(245, 166, 35, 180),
+                outline=(*COLOR_THEME_ACCENT, 180),
                 width=2,
             )
             draw.text((px - card_w // 2 + 12, cy + 48), desc.strip()[:10], fill=(241, 245, 249, 255), font=font_xs)
         canvas.alpha_composite(overlay)
         return
-
     if chart_type == "card":
         cards = [seg.split(":", 1) for seg in chart_data.split("|") if ":" in seg]
         if not cards:
@@ -625,7 +623,7 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
         for i, (c_title, c_body) in enumerate(cards):
             cx1 = area_left + i * (card_w + gap)
             cx2 = cx1 + card_w
-            accent = (245, 166, 35, 235) if i == count - 1 else (56, 142, 245, 235)
+            accent = (*COLOR_THEME_ACCENT, 235) if i == count - 1 else (*COLOR_THEME_PRIMARY, 235)
             draw.rounded_rectangle([cx1, card_top, cx2, card_bottom], radius=16, fill=(15, 20, 30, 195), outline=accent, width=3)
             draw.rounded_rectangle([cx1, card_top, cx2, card_top + 68], radius=16, fill=accent)
             draw.text((cx1 + 20, card_top + 16), c_title.strip(), fill=(255, 255, 255, 255), font=font_sm)
@@ -638,7 +636,6 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
                 ty += int(h * 0.05)
         canvas.alpha_composite(overlay)
         return
-
     pairs = []
     for seg in chart_data.split(","):
         if "=" in seg:
@@ -648,13 +645,11 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
                 pairs.append((k.strip(), float(num_match.group()), v.strip()))
     if not pairs:
         return
-
     area_top = int(h * 0.34)
     area_bottom = int(h * 0.80)
     area_h = area_bottom - area_top
     draw.line([(area_left, area_bottom), (area_right, area_bottom)], fill=(120, 135, 155, 220), width=3)
     max_val = max(p[1] for p in pairs) or 1.0
-
     if chart_type == "bar":
         count = len(pairs)
         bar_w = min(110, int(area_w / (count * 1.8)))
@@ -663,11 +658,10 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
             bx = area_left + gap + i * (bar_w + gap)
             bh = int((val / max_val) * (area_h * 0.85))
             by = area_bottom - bh
-            color = (245, 166, 35, 240) if i == count - 1 else (56, 142, 245, 240)
+            color = (*COLOR_THEME_ACCENT, 240) if i == count - 1 else (*COLOR_THEME_PRIMARY, 240)
             draw.rounded_rectangle([bx, by, bx + bar_w, area_bottom], radius=8, fill=color)
             draw.text((bx, by - int(h * 0.045)), raw_v, fill=(255, 255, 255, 255), font=font_sm)
             draw.text((bx, area_bottom + 14), label, fill=(200, 210, 225, 255), font=font_sm)
-
     elif chart_type == "line":
         pts = []
         count = len(pairs)
@@ -677,16 +671,14 @@ def draw_chart_layer(canvas: Image.Image, chart_type: str, chart_data: str, char
             py = area_bottom - int((val / max_val) * (area_h * 0.82)) - 15
             pts.append((px, py, label, raw_v))
         for i in range(len(pts) - 1):
-            line_col = (56, 142, 245, 255) if i == 0 else (245, 166, 35, 255)
+            line_col = (*COLOR_THEME_PRIMARY, 255) if i == 0 else (*COLOR_THEME_ACCENT, 255)
             draw.line([(pts[i][0], pts[i][1]), (pts[i + 1][0], pts[i + 1][1])], fill=line_col, width=7)
         for i, (px, py, label, raw_v) in enumerate(pts):
-            dot_col = (245, 166, 35, 255) if i > 0 else (56, 142, 245, 255)
+            dot_col = (*COLOR_THEME_ACCENT, 255) if i > 0 else (*COLOR_THEME_PRIMARY, 255)
             draw.ellipse([px - 9, py - 9, px + 9, py + 9], fill=dot_col)
             draw.text((px - 30, py - int(h * 0.048)), raw_v, fill=(255, 255, 255, 255), font=font_sm)
             draw.text((px - 35, area_bottom + 14), label, fill=(200, 210, 225, 255), font=font_sm)
-
     canvas.alpha_composite(overlay)
-
 
 def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) -> bytes:
     """将【底层背景（插画或Pexels首帧）+ 中层图表 + 顶层预设人物 + 标题大字】合成为预览图"""
@@ -696,9 +688,7 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
         bg_img = ImageEnhance.Brightness(bg_img).enhance(0.55)
     else:
         bg_img = create_dark_grid_bg(w, h)
-
     canvas = bg_img.convert("RGBA")
-
     char_pos = str(row.get("人物位置", "none")).strip().lower()
     draw_chart_layer(
         canvas,
@@ -706,7 +696,6 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
         str(row.get("图表数据", "")).strip(),
         char_pos,
     )
-
     char_spec = str(row.get("出场人物", "")).strip()
     if char_spec and "-" in char_spec and char_pos in ("left", "right"):
         c_name, c_expr = char_spec.split("-", 1)
@@ -714,11 +703,11 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
             c_file = os.path.join(CHARACTER_DIR, c_name.strip(), f"{c_expr.strip()}{ext}")
             if os.path.exists(c_file):
                 char_img = Image.open(c_file).convert("RGBA")
-                target_h = int(h * 0.88)
+                target_h = int(h * CHAR_HEIGHT_RATIO)
                 ratio = target_h / char_img.height
                 target_w = int(char_img.width * ratio)
                 char_img = char_img.resize((target_w, target_h))
-                cx = int(w * 0.04) if char_pos == "left" else (w - target_w - int(w * 0.04))
+                cx = int(w * CHAR_MARGIN_X_RATIO) if char_pos == "left" else (w - target_w - int(w * CHAR_MARGIN_X_RATIO))
                 cy = h - target_h
                 canvas.alpha_composite(char_img, dest=(cx, cy))
                 break
@@ -726,37 +715,106 @@ def compose_motion_frame(row: dict, bg_bytes: bytes | None, size=(1280, 720)) ->
     title_raw = str(row.get("标题文字", "")).strip()
     if title_raw:
         draw = ImageDraw.Draw(canvas)
-        font_lg = get_chinese_font(int(h * 0.068))
-        font_sub = get_chinese_font(int(h * 0.035))
+        font_lg = get_chinese_font(int(h * TITLE_FONT_RATIO), is_title=True)
+        font_sub = get_chinese_font(int(h * SUBTITLE_FONT_RATIO), is_title=False)
         parts = title_raw.split("|")
-        tx = int(w * 0.08)
-        ty = int(h * 0.08)
-
-        cur_x = tx
-        for token in re.split(r"(\[.*?\])", parts[0]):
-            if not token:
-                continue
-            if token.startswith("[") and token.endswith("]"):
-                clean_t = token[1:-1]
-                col = (250, 204, 21)
+        main_title = parts[0]
+        
+        # 计算标题最大宽度
+        chart_type = str(row.get("图表类型", "none")).strip().lower()
+        if chart_type == "bubble":
+            max_title_w = int(w * BUBBLE_TITLE_MAX_WIDTH_RATIO)
+        else:
+            max_title_w = int(w * TITLE_MAX_WIDTH_RATIO)
+        
+        # 主标题换行处理：优先识别表格内的 \n 手动换行，超宽再自动折行
+        manual_lines = main_title.split("\n")
+        title_lines = []
+        for ml in manual_lines:
+            if TITLE_AUTO_WRAP:
+                title_lines.extend(_wrap_title_text(ml, font_lg, max_title_w))
             else:
-                clean_t = token
-                col = (255, 255, 255)
-            draw.text((cur_x, ty), clean_t, fill=col, font=font_lg)
-            bbox = draw.textbbox((cur_x, ty), clean_t, font=font_lg)
-            cur_x = bbox[2] + 4
-
+                title_lines.append(ml)
+        
+        # 计算标题整体垂直起始位置
+        line_height = int(h * TITLE_FONT_RATIO * 1.2)
+        total_title_h = line_height * len(title_lines)
+        
+        if chart_type == "bubble":
+            center_x = int(w * 0.5)
+            ty = int(h * 0.32) - total_title_h // 2 + line_height // 2
+        else:
+            tx = int(w * 0.08)
+            ty = int(h * 0.08)
+        
+        # 逐行绘制标题（阴影 + 原色），保留 [关键词] 高亮
+        for line_idx, line_text in enumerate(title_lines):
+            # 解析当前行的高亮分段
+            tokens = []
+            total_line_w = 0
+            for token in re.split(r"(\[.*?\])", line_text):
+                if not token:
+                    continue
+                if token.startswith("[") and token.endswith("]"):
+                    clean_t, col = token[1:-1], COLOR_TITLE_HIGHLIGHT
+                else:
+                    clean_t, col = token, COLOR_TITLE_MAIN
+                tb = draw.textbbox((0, 0), clean_t, font=font_lg)
+                tw = tb[2] - tb[0]
+                tokens.append((clean_t, col, tw))
+                total_line_w += tw + 4
+            if tokens:
+                total_line_w -= 4
+            
+            # 计算当前行X坐标
+            if chart_type == "bubble":
+                cur_x = center_x - total_line_w // 2
+            else:
+                cur_x = tx
+            cur_y = ty + line_idx * line_height
+            
+            # 先画阴影
+            if TITLE_SHADOW_ENABLE:
+                shadow_x = cur_x + TITLE_SHADOW_OFFSET_X
+                shadow_y = cur_y + TITLE_SHADOW_OFFSET_Y
+                shadow_cur = shadow_x
+                for clean_t, _, tw in tokens:
+                    draw.text(
+                        (shadow_cur, shadow_y), clean_t,
+                        fill=(*TITLE_SHADOW_COLOR, TITLE_SHADOW_ALPHA),
+                        font=font_lg
+                    )
+                    shadow_cur += tw + 4
+            
+            # 再画原色标题
+            for clean_t, col, tw in tokens:
+                draw.text((cur_x, cur_y), clean_t, fill=col, font=font_lg)
+                cur_x += tw + 4
+        
+        # 副标题绘制（加阴影 + 位置适配）
         if len(parts) > 1 and parts[1].strip():
-            draw.text((tx, ty + int(h * 0.085)), parts[1].strip(), fill=(180, 195, 215), font=font_sub)
+            sub_str = parts[1].strip()
+            if chart_type == "bubble":
+                sb = draw.textbbox((0, 0), sub_str, font=font_sub)
+                sub_x = int(w * 0.5) - (sb[2] - sb[0]) // 2
+                sub_y = ty + total_title_h + int(h * 0.03)
+            else:
+                sub_x = tx
+                sub_y = ty + total_title_h + int(h * 0.02)
+            
+            if TITLE_SHADOW_ENABLE:
+                draw.text(
+                    (sub_x + TITLE_SHADOW_OFFSET_X, sub_y + TITLE_SHADOW_OFFSET_Y),
+                    sub_str,
+                    fill=(*TITLE_SHADOW_COLOR, TITLE_SHADOW_ALPHA),
+                    font=font_sub
+                )
+            draw.text((sub_x, sub_y), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
 
     out_buf = BytesIO()
     canvas.convert("RGB").save(out_buf, format="JPEG", quality=90)
     return out_buf.getvalue()
-
-
 os.makedirs(MEDIA_CACHE_DIR, exist_ok=True)
-
-
 def scene_seq_sort_key(value):
     """数字序号按数值排序（1、2、10），非数字序号按文本排序。"""
     seq = normalize_scene_seq(value)
@@ -765,21 +823,13 @@ def scene_seq_sort_key(value):
         return (0, number, seq)
     except (TypeError, ValueError):
         return (1, seq.casefold(), seq)
-
-
 def _seq_token(seq: str) -> str:
     return quote(normalize_scene_seq(seq), safe="")
-
-
 def _scene_asset_names(seq: str) -> tuple[str, str]:
     token = _seq_token(seq)
     return f"scene_{token}_bg.bin", f"scene_{token}_vid.mp4"
-
-
 def _scene_asset_path(name: str) -> str:
     return os.path.join(MEDIA_CACHE_DIR, name)
-
-
 def _drive_bridge_request(action: str, **payload) -> dict:
     """通过已部署的 Apps Script Web App 调用个人 Gmail 的 Drive 权限。"""
     if not DRIVE_BRIDGE_URL:
@@ -787,14 +837,13 @@ def _drive_bridge_request(action: str, **payload) -> dict:
     token = get_secret_multi(DRIVE_BRIDGE_TOKEN_SECRET_KEYS)
     if not token:
         raise RuntimeError("未配置 STREAMLIT_DRIVE_TOKEN；请确保它与 Apps Script 脚本属性完全一致。")
-
     request_body = {"token": token, "action": str(action).strip().lower()}
     request_body.update(payload)
     try:
         # Apps Script ContentService 会将 POST 响应重定向到 googleusercontent；
         # requests 默认跟随该重定向，最终读取 Apps Script 返回的 JSON。
         response = requests.post(
-            DRIVE_BRIDGE_URL,
+            DRIDGE_BRIDGE_URL,
             json=request_body,
             headers={"Content-Type": "application/json"},
             timeout=240,
@@ -806,7 +855,6 @@ def _drive_bridge_request(action: str, **payload) -> dict:
         if getattr(exc, "response", None) is not None:
             detail = (exc.response.text or "")[:1200]
         raise RuntimeError(f"Apps Script Drive 请求失败：{exc}" + (f"；返回内容：{detail}" if detail else "")) from exc
-
     try:
         result = response.json()
     except ValueError as exc:
@@ -815,7 +863,6 @@ def _drive_bridge_request(action: str, **payload) -> dict:
             "Apps Script 没有返回 JSON。请确认 Web App 已部署为 Anyone、网址以 /exec 结尾。"
             f" HTTP {response.status_code}；响应：{preview}"
         ) from exc
-
     if not isinstance(result, dict) or not result.get("ok"):
         error_obj = result.get("error", {}) if isinstance(result, dict) else {}
         error_message = error_obj.get("message") if isinstance(error_obj, dict) else str(error_obj)
@@ -826,15 +873,12 @@ def _drive_bridge_request(action: str, **payload) -> dict:
             + str(error_message or result)
         )
     return result
-
-
 def _drive_list_cache_files(refresh: bool = False) -> dict:
     """通过 Apps Script 只列出素材文件索引，不下载文件内容。"""
     if not MEDIA_CACHE_DRIVE_FOLDER_ID:
         return {}
     if not refresh and st.session_state.get("_drive_cache_file_map_loaded"):
         return st.session_state.get("_drive_cache_file_map", {})
-
     result = _drive_bridge_request("list")
     file_map = {}
     for item in result.get("files", []):
@@ -855,12 +899,9 @@ def _drive_list_cache_files(refresh: bool = False) -> dict:
             previous.setdefault("_duplicate_items", []).append(
                 {k: v for k, v in normalized.items() if k != "_duplicate_items"}
             )
-
     st.session_state["_drive_cache_file_map"] = file_map
     st.session_state["_drive_cache_file_map_loaded"] = True
     return file_map
-
-
 def _drive_upload_blob(name: str, data: bytes, mime_type: str):
     """将一个素材文件上传到个人 My Drive；Apps Script 会自动替换同名旧文件。"""
     if not MEDIA_CACHE_DRIVE_FOLDER_ID:
@@ -872,7 +913,6 @@ def _drive_upload_blob(name: str, data: bytes, mime_type: str):
             f"素材 {name} 大小为 {len(data) / (1024 * 1024):.1f} MiB，"
             f"超过 Apps Script 当前限制 30 MiB。"
         )
-
     result = _drive_bridge_request(
         "upload",
         name=name,
@@ -893,8 +933,6 @@ def _drive_upload_blob(name: str, data: bytes, mime_type: str):
     st.session_state["_drive_cache_file_map_loaded"] = True
     if result.get("warning"):
         _cache_write_error(f"素材已上传，但清理旧副本时有警告（{name}）：{result['warning']}")
-
-
 def _drive_delete_blob(name: str):
     """通过 Apps Script 删除指定文件名的全部 Drive 副本。"""
     if not MEDIA_CACHE_DRIVE_FOLDER_ID:
@@ -905,8 +943,6 @@ def _drive_delete_blob(name: str):
     st.session_state["_drive_cache_file_map"] = file_map
     st.session_state["_drive_cache_file_map_loaded"] = True
     return int(result.get("deletedCount", 0))
-
-
 def _drive_download_blob(item: dict) -> bytes:
     """通过 Apps Script 按文件 ID 读取素材，返回原始字节。"""
     file_id = str(item.get("id", "")).strip()
@@ -923,20 +959,14 @@ def _drive_download_blob(item: dict) -> bytes:
     if len(data) > DRIVE_BRIDGE_MAX_FILE_BYTES:
         raise RuntimeError(f"下载素材超过 30 MiB 限制：{item.get('name', file_id)}")
     return data
-
-
 def _cache_write_error(message: str):
     st.session_state["_media_cache_error"] = str(message)
-
-
 def _write_local_blob(name: str, data: bytes):
     path = _scene_asset_path(name)
     temp_path = path + ".tmp"
     with open(temp_path, "wb") as f:
         f.write(data)
     os.replace(temp_path, path)
-
-
 def _write_seq_blob(seq: str, kind: str, data: bytes | None):
     bg_name, vid_name = _scene_asset_names(seq)
     name = bg_name if kind == "bg" else vid_name
@@ -951,8 +981,6 @@ def _write_seq_blob(seq: str, kind: str, data: bytes | None):
         if os.path.exists(path):
             os.remove(path)
         _drive_delete_blob(name)
-
-
 def _delete_legacy_index_blob(prefix: str, idx: int):
     """清理由上一版本留下的 bg_{idx}/vid_{idx} 文件，避免新旧副本并存。"""
     if prefix == "bg":
@@ -963,15 +991,11 @@ def _delete_legacy_index_blob(prefix: str, idx: int):
     if os.path.exists(path):
         os.remove(path)
     _drive_delete_blob(name)
-
-
 def _current_scene_seq_for_idx(idx: int) -> str:
     item = st.session_state.get("scene_cache_meta", {}).get(int(idx), {})
     if isinstance(item, dict):
         return normalize_scene_seq(item.get("seq"))
     return ""
-
-
 def _save_bg_disk(idx: int, data):
     seq = _current_scene_seq_for_idx(idx)
     if not seq:
@@ -988,8 +1012,6 @@ def _save_bg_disk(idx: int, data):
         _delete_legacy_index_blob("bg", idx)
     except Exception as e:
         _cache_write_error(f"背景图片持久化失败（镜头 {seq}）：{e}")
-
-
 def _save_vid_disk(idx: int, data):
     seq = _current_scene_seq_for_idx(idx)
     if not seq:
@@ -1005,8 +1027,6 @@ def _save_vid_disk(idx: int, data):
         _delete_legacy_index_blob("vid", idx)
     except Exception as e:
         _cache_write_error(f"视频素材持久化失败（镜头 {seq}）：{e}")
-
-
 def _save_scene_cache_meta_file():
     """保留旧版 idx->seq 元数据，仅用于兼容和迁移；新素材文件本身按序号命名。"""
     meta = st.session_state.setdefault("scene_cache_meta", {})
@@ -1027,8 +1047,6 @@ def _save_scene_cache_meta_file():
         except OSError:
             pass
         _cache_write_error(f"镜头素材序号索引持久化失败：{e}")
-
-
 def _load_saved_meta(file_map: dict) -> dict:
     """读取小型元数据文件；不会下载任何图片或视频。"""
     saved = {}
@@ -1054,8 +1072,6 @@ def _load_saved_meta(file_map: dict) -> dict:
         int(k): v for k, v in saved.items()
         if str(k).lstrip("-").isdigit() and isinstance(v, dict)
     }
-
-
 def _read_seq_blob(seq: str, kind: str, file_map: dict) -> bytes | None:
     bg_name, vid_name = _scene_asset_names(seq)
     name = bg_name if kind == "bg" else vid_name
@@ -1070,8 +1086,6 @@ def _read_seq_blob(seq: str, kind: str, file_map: dict) -> bytes | None:
         _write_local_blob(name, data)
         return data
     return None
-
-
 def _read_legacy_idx_blob(prefix: str, idx: int, file_map: dict) -> bytes | None:
     name = f"{prefix}_{idx}.bin" if prefix == "bg" else f"{prefix}_{idx}.mp4"
     local_path = _scene_asset_path(name)
@@ -1083,8 +1097,6 @@ def _read_legacy_idx_blob(prefix: str, idx: int, file_map: dict) -> bytes | None
     if MEDIA_CACHE_DRIVE_FOLDER_ID and name in file_map:
         return _drive_download_blob(file_map[name])
     return None
-
-
 def _restore_scene_media_for_records(records: list[dict], allow_storage_restore: bool = True):
     """按当前表格有效序号恢复素材，只下载当前有效序号对应的 Drive 文件。"""
     active_rows = []
@@ -1097,19 +1109,15 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
             raise RuntimeError(f"Google 表格存在重复镜头序号 {seq}；请先保证“序号”唯一。")
         active_seq_to_idx[seq] = idx
         active_rows.append((idx, row, seq))
-
     signature = tuple(seq for _, _, seq in active_rows)
     if st.session_state.get("_media_cache_record_signature") == signature:
         if not allow_storage_restore or st.session_state.get("_media_cache_storage_signature") == signature:
             return
-
     for key in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "scene_cache_meta"):
         st.session_state.setdefault(key, {})
-
     old_records = st.session_state.get("script_data")
     if not isinstance(old_records, list) or not old_records:
         old_records = _store.get("script_data") if isinstance(_store.get("script_data"), list) else []
-
     file_map = {}
     storage_restore_success = True
     if allow_storage_restore and MEDIA_CACHE_DRIVE_FOLDER_ID:
@@ -1118,13 +1126,11 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
         except Exception as e:
             storage_restore_success = False
             _cache_write_error(f"读取 Google Drive 素材目录失败：{e}")
-
     old_meta = dict(st.session_state.get("scene_cache_meta", {}))
     saved_meta = _load_saved_meta(file_map) if allow_storage_restore else {}
     # 内存元数据优先，云端/本地文件补足旧版本没有加载到内存的部分。
     for k, v in saved_meta.items():
         old_meta.setdefault(k, v)
-
     old_seq_by_idx = {}
     for key, item in old_meta.items():
         try:
@@ -1140,7 +1146,6 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
         for old_idx in set(st.session_state["bg_raw_cache"]) | set(st.session_state["px_video_cache"]):
             if isinstance(old_idx, int) and 0 <= old_idx < len(records):
                 old_seq_by_idx[old_idx] = normalize_scene_seq(records[old_idx].get("序号", ""))
-
     def _remap_cache(cache: dict, keep_only_same_index: bool = False) -> dict:
         remapped = {}
         for old_key, value in list(cache.items()):
@@ -1156,7 +1161,6 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
                 continue
             remapped[new_idx] = value
         return remapped
-
     old_bg_cache = st.session_state["bg_raw_cache"]
     old_vid_cache = st.session_state["px_video_cache"]
     old_visual_cache = st.session_state["visual_cache"]
@@ -1170,7 +1174,6 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
     ):
         st.session_state[_key].clear()
         st.session_state[_key].update(_new_values)
-
     new_meta = {}
     for old_idx, item in old_meta.items():
         try:
@@ -1184,7 +1187,6 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
             new_meta[new_idx]["seq"] = seq
     st.session_state["scene_cache_meta"].clear()
     st.session_state["scene_cache_meta"].update(new_meta)
-
     # 普通打开页面时，只读取当前 Google 表格中存在的序号；同步按钮传 False 时不读写任何素材存储。
     if allow_storage_restore:
         for idx, row, seq in active_rows:
@@ -1205,7 +1207,6 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
                 except Exception as e:
                     storage_restore_success = False
                     _cache_write_error(f"恢复镜头 {seq} 视频失败：{e}")
-
             # 迁移上一版按行索引命名的素材：仅当旧元数据证明它属于当前有效序号时读取。
             legacy_indices = [k for k, v in old_seq_by_idx.items() if v == seq]
             if not legacy_indices and idx < len(records):
@@ -1226,7 +1227,6 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
                     except Exception as e:
                         storage_restore_success = False
                         _cache_write_error(f"迁移镜头 {seq} 的旧缓存失败：{e}")
-
             if st.session_state["bg_raw_cache"].get(idx) or st.session_state["px_video_cache"].get(idx):
                 if idx not in st.session_state["scene_cache_meta"]:
                     st.session_state["scene_cache_meta"][idx] = {
@@ -1237,15 +1237,12 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
                     }
                 else:
                     st.session_state["scene_cache_meta"][idx]["seq"] = seq
-
     st.session_state["_media_cache_record_signature"] = signature
     st.session_state["_disk_cache_loaded"] = True
     if allow_storage_restore:
         if storage_restore_success:
             st.session_state["_media_cache_storage_signature"] = signature
         _save_scene_cache_meta_file()
-
-
 def _record_scene_cache_meta(idx: int, row: dict, bg_prompt: str | None = None, source: str = "page1"):
     """缓存仍用旧页面兼容的行索引访问，但素材文件的真实身份始终是 Google 表格序号。"""
     raw_seq = normalize_scene_seq(row.get("序号", ""))
@@ -1260,8 +1257,6 @@ def _record_scene_cache_meta(idx: int, row: dict, bg_prompt: str | None = None, 
         "updated_at": time.time(),
     }
     _save_scene_cache_meta_file()
-
-
 def _has_cache_entry(cache_idx: int) -> bool:
     bg_data = st.session_state.get("bg_raw_cache", {}).get(cache_idx)
     video_data = st.session_state.get("px_video_cache", {}).get(cache_idx)
@@ -1270,8 +1265,6 @@ def _has_cache_entry(cache_idx: int) -> bool:
         return True
     meta = st.session_state.get("scene_cache_meta", {}).get(cache_idx, {})
     return isinstance(meta, dict) and meta.get("source") == "dark_grid"
-
-
 def _find_cache_idx_for_seq(seq) -> int | None:
     """兼容旧页面调用：返回当前原始表格行索引，素材身份仍由该行序号确定。"""
     target = normalize_scene_seq(seq)
@@ -1280,8 +1273,6 @@ def _find_cache_idx_for_seq(seq) -> int | None:
         if normalize_scene_seq(row.get("序号", "")) == target and _has_cache_entry(idx):
             return idx
     return None
-
-
 def _allocate_cache_idx_for_scene(seq, row_idx: int) -> int:
     """为兼容其他页面的 idx 缓存接口，始终使用该序号当前所在的表格行索引。"""
     target = normalize_scene_seq(seq)
@@ -1294,8 +1285,6 @@ def _allocate_cache_idx_for_scene(seq, row_idx: int) -> int:
         if normalize_scene_seq(row.get("序号", "")) == target:
             return idx
     raise ValueError(f"当前 Google 表格中不存在镜头序号 {target}。")
-
-
 def _delete_scene_assets(seq: str, idx: int | None = None):
     """只删除一个指定序号的图片/视频，不触碰其他镜头。"""
     bg_name, vid_name = _scene_asset_names(seq)
@@ -1308,8 +1297,6 @@ def _delete_scene_assets(seq: str, idx: int | None = None):
     if idx is not None:
         _delete_legacy_index_blob("bg", idx)
         _delete_legacy_index_blob("vid", idx)
-
-
 def _clear_scene_media(seq: str, idx: int):
     """清空当前一个镜头：内存、派生预览、本地文件和 Drive 对应文件。"""
     _delete_scene_assets(seq, idx)
@@ -1320,8 +1307,6 @@ def _clear_scene_media(seq: str, idx: int):
     st.session_state.get("scene_cache_meta", {}).pop(idx, None)
     st.session_state.pop(f"_upload_sig_{idx}", None)
     _save_scene_cache_meta_file()
-
-
 def _move_scene_media(source_idx: int, source_seq: str, target_seq: str, records: list[dict], target_size):
     """方案 A：目标镜头原素材先删除，当前素材接管目标序号，源镜头变为空。"""
     source_seq = normalize_scene_seq(source_seq)
@@ -1330,7 +1315,6 @@ def _move_scene_media(source_idx: int, source_seq: str, target_seq: str, records
         raise ValueError("源镜头或目标镜头序号无效。")
     if source_seq == target_seq:
         return
-
     target_idx = None
     target_row = None
     for idx, row in enumerate(records):
@@ -1339,29 +1323,23 @@ def _move_scene_media(source_idx: int, source_seq: str, target_seq: str, records
             break
     if target_idx is None:
         raise ValueError(f"目标序号 {target_seq} 不在当前 Google 表格中。")
-
     bg_bytes = st.session_state.get("bg_raw_cache", {}).get(source_idx)
     video_bytes = st.session_state.get("px_video_cache", {}).get(source_idx)
     if not bg_bytes and not video_bytes:
         raise ValueError(f"镜头 {source_seq} 当前没有可移动的图片或视频素材。")
-
     old_meta = dict(st.session_state.get("scene_cache_meta", {}).get(source_idx, {}))
-
     # 方案 A：素材 A 直接覆盖目标序号对应类型的文件；A 不具备的类型再删除目标旧文件。
     # 不先整体删除 B，避免素材 A 写入 Drive 失败时，提前丢掉目标镜头的旧文件。
     _write_seq_blob(target_seq, "bg", bg_bytes if bg_bytes else None)
     _write_seq_blob(target_seq, "vid", video_bytes if video_bytes else None)
     _delete_legacy_index_blob("bg", target_idx)
     _delete_legacy_index_blob("vid", target_idx)
-
     # 目标序号确认写入后，再删除 A 原来所属序号的文件。
     _delete_scene_assets(source_seq, source_idx)
-
     st.session_state["bg_raw_cache"].pop(source_idx, None)
     st.session_state["px_video_cache"].pop(source_idx, None)
     st.session_state["visual_cache"].pop(source_idx, None)
     st.session_state["scene_cache_meta"].pop(source_idx, None)
-
     st.session_state["bg_raw_cache"].pop(target_idx, None)
     st.session_state["px_video_cache"].pop(target_idx, None)
     st.session_state["visual_cache"].pop(target_idx, None)
@@ -1369,10 +1347,8 @@ def _move_scene_media(source_idx: int, source_seq: str, target_seq: str, records
         st.session_state["bg_raw_cache"][target_idx] = bg_bytes
     if video_bytes:
         st.session_state["px_video_cache"][target_idx] = video_bytes
-
     old_offset = st.session_state.get("px_offset_map", {}).pop(source_idx, 0)
     st.session_state.setdefault("px_offset_map", {})[target_idx] = old_offset
-
     st.session_state.setdefault("scene_cache_meta", {})[target_idx] = {
         "seq": target_seq,
         "bg_prompt": old_meta.get("bg_prompt", ""),
@@ -1388,8 +1364,6 @@ def _move_scene_media(source_idx: int, source_seq: str, target_seq: str, records
     st.session_state.pop(f"_upload_sig_{source_idx}", None)
     st.session_state.pop(f"_upload_sig_{target_idx}", None)
     _save_scene_cache_meta_file()
-
-
 def _cleanup_orphan_scene_media(records: list[dict]):
     """手动删除不再存在于当前 motion-Script 的序号素材；不自动清理。"""
     active = {
@@ -1398,7 +1372,6 @@ def _cleanup_orphan_scene_media(records: list[dict]):
     }
     file_map = _drive_list_cache_files(refresh=True) if MEDIA_CACHE_DRIVE_FOLDER_ID else {}
     meta = st.session_state.get("scene_cache_meta", {})
-
     # 新版按序号命名的素材：只删除当前表格中已不存在的序号。
     # 对仍有效的素材不做删除；以后上传同名素材时，Apps Script 会创建新文件并清理旧副本。
     for name, item in list(file_map.items()):
@@ -1410,7 +1383,6 @@ def _cleanup_orphan_scene_media(records: list[dict]):
             _drive_delete_blob(name)
             continue
         # Apps Script 的 upload/delete 操作会处理同名副本；此处不再用服务账号直接调用 Drive API。
-
     # 兼容旧版按 idx 命名的文件：当前有效素材已在恢复阶段迁移成按序号命名，
     # 因此这里可以安全删除残留的旧版 bg_N / vid_N 文件。
     for name in list(file_map):
@@ -1421,7 +1393,6 @@ def _cleanup_orphan_scene_media(records: list[dict]):
             path = _scene_asset_path(name)
             if os.path.exists(path):
                 os.remove(path)
-
     # 本地新版序号文件也按相同规则清理。
     for name in os.listdir(MEDIA_CACHE_DIR):
         match = re.match(r"^scene_(.+)_(bg\.bin|vid\.mp4)$", name)
@@ -1429,15 +1400,11 @@ def _cleanup_orphan_scene_media(records: list[dict]):
             path = _scene_asset_path(name)
             if os.path.exists(path):
                 os.remove(path)
-
     # 元数据只保留当前有效序号，避免旧映射再次被恢复。
     for key, item in list(meta.items()):
         if not isinstance(item, dict) or normalize_scene_seq(item.get("seq", "")) not in active:
             meta.pop(key, None)
     _save_scene_cache_meta_file()
-
-
-
 def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: str, px_key: str, ms_size: str, px_orient: str, pick_offset: int = 0):
     """根据前缀自动路由：dark_grid / px:视频检索 / 魔搭AI生图"""
     clean_p = bg_prompt.strip()
@@ -1447,7 +1414,6 @@ def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: st
         _save_bg_disk(idx, None)
         _save_vid_disk(idx, None)
         return
-
     if clean_p.lower().startswith(("px:", "px：")):
         if not px_key:
             raise RuntimeError("未检测到 Pexels API Key（请在 Secrets 中配置 PEXELS_API_KEY）")
@@ -1464,9 +1430,7 @@ def generate_single_scene_bg(idx: int, bg_prompt: str, ms_model: str, ms_key: st
         st.session_state["px_video_cache"].pop(idx, None)
         _save_bg_disk(idx, raw_bg)
         _save_vid_disk(idx, None)
-
 # ⬆️ 手动上传图片视频
-
 def _extract_first_frame_png(video_bytes: bytes) -> bytes | None:
     """用 ffmpeg 截取上传视频的第 1 帧作为静态预览底图"""
     in_path = out_path = None
@@ -1489,13 +1453,10 @@ def _extract_first_frame_png(video_bytes: bytes) -> bytes | None:
         for p in (in_path, out_path):
             if p and os.path.exists(p):
                 os.remove(p)
-
-
 def apply_uploaded_scene_media(idx: int, updated_row: dict, uploaded_file, target_size: tuple[int, int]):
     """将本地上传的图片或视频写入缓存和磁盘，并立即生成合成预览"""
     raw_bytes = uploaded_file.getvalue()
     fname = uploaded_file.name.lower()
-
     if fname.endswith((".mp4", ".mov", ".webm", ".mkv")):
         # 上传视频：存入视频缓存，抽第 1 帧做背景预览图（供叠加文字/图表和微动工坊用）
         st.session_state["px_video_cache"][idx] = raw_bytes
@@ -1532,8 +1493,6 @@ def _bilinear_sample(img_f: np.ndarray, sx: np.ndarray, sy: np.ndarray) -> np.nd
         + img_f[y1, x0] * (1.0 - wx) * wy
         + img_f[y1, x1] * wx * wy
     )
-
-
 def draw_motion_zone_preview(bg_bytes: bytes, x_rng: tuple[int, int], y_rng: tuple[int, int], is_landscape: bool = True) -> bytes:
     """在背景缩略图上实时绘制半透明红色选区，方便精准定位手部/飘带/茶烟"""
     pw, ph = (640, 360) if is_landscape else (360, 640)
@@ -1548,8 +1507,6 @@ def draw_motion_zone_preview(bg_bytes: bytes, x_rng: tuple[int, int], y_rng: tup
     buf = BytesIO()
     im.convert("RGB").save(buf, format="JPEG", quality=85)
     return buf.getvalue()
-
-
 def generate_flash_micro_motion_mp4(
     bg_bytes: bytes,
     x_rng: tuple[int, int] = (36, 62),
@@ -1567,7 +1524,6 @@ def generate_flash_micro_motion_mp4(
     h = (size[1] // 2) * 2
     base_img = Image.open(BytesIO(bg_bytes)).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
     base_arr = np.array(base_img, dtype=np.uint8)
-
     if mask_rgba is not None and int(mask_rgba[:, :, 3].max()) > 10:
         # 将任意涂抹转为平滑羽化遮罩，并自动裁剪到最小外接框以保持高速渲染
         blur_r = max(10, int(min(w, h) * 0.022))
@@ -1604,19 +1560,16 @@ def generate_flash_micro_motion_mp4(
         v_tmp = (yy_tmp - rh / 2.0) / max(1.0, rh / 2.0)
         r2 = u_tmp * u_tmp + v_tmp * v_tmp
         custom_mask = np.exp(-2.6 * r2) * (np.clip(1.0 - r2, 0.0, 1.0) ** 1.5)
-
     roi_f = base_arr[y1:y2, x1:x2].astype(np.float32)
     yy, xx = np.mgrid[0:rh, 0:rw].astype(np.float32)
     s_norm = float(np.clip(strength, 1, 10)) / 10.0
     total_frames = max(24, int(dur * fps))
-
     # 全域均匀上升茶烟低分网格（支持分散多处同时出烟，不受中心偏置限制）
     gw, gh = 96, 96
     vg, ug = np.mgrid[0:gh, 0:gw].astype(np.float32)
     ug = ug / (gw - 1.0)
     vg = vg / (gh - 1.0)
     ax_f = float(np.clip(rw / max(1.0, rh), 0.6, 2.2))
-
     # 浮尘粒子仅在涂抹有效区内生成（多处分散点涂时粒子精准聚集在涂抹处）
     rng = np.random.default_rng(42)
     n_motes = 34
@@ -1638,10 +1591,8 @@ def generate_flash_micro_motion_mp4(
         k = r * 2
         ky, kx = np.mgrid[-k : k + 1, -k : k + 1].astype(np.float32)
         stamps[r] = np.exp(-(kx * kx + ky * ky) / (2.0 * (r * 0.55) ** 2))
-
     with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp_out:
         out_path = tmp_out.name
-
     cmd = [
         "ffmpeg", "-y",
         "-f", "rawvideo", "-vcodec", "rawvideo",
@@ -1659,11 +1610,9 @@ def generate_flash_micro_motion_mp4(
         glow_tint = np.array([255.0, 200.0, 118.0], dtype=np.float32) / 255.0
         dust_tint = np.array([255.0, 236.0, 188.0], dtype=np.float32) / 255.0
         freq_y = 2.0 * np.pi / max(60.0, rh * 0.65)
-
         for f_idx in range(total_frames):
             t_norm = f_idx / total_frames
             phase = 2.0 * np.pi * t_norm
-
             if mode == "steam":
                 curl = (
                     0.10 * np.sin(2.0 * np.pi * (vg * 1.6 + t_norm) + 2.0 * np.pi * ug * (1.5 * ax_f))
@@ -1685,7 +1634,6 @@ def generate_flash_micro_motion_mp4(
                 )
                 alpha = np.clip(v_hi * custom_mask * (0.14 + 0.44 * s_norm), 0.0, 0.68)[..., None]
                 warped = roi_f + (255.0 - roi_f) * steam_tint * alpha
-
             elif mode == "glow":
                 flicker = (
                     0.55
@@ -1695,7 +1643,6 @@ def generate_flash_micro_motion_mp4(
                 )
                 g_alpha = np.clip(custom_mask * flicker * (0.18 + 0.50 * s_norm), 0.0, 0.82)[..., None]
                 warped = roi_f + (255.0 - roi_f) * glow_tint * g_alpha
-
             elif mode == "dust":
                 dust_layer = np.zeros((rh, rw), dtype=np.float32)
                 for i in range(n_motes):
@@ -1719,15 +1666,12 @@ def generate_flash_micro_motion_mp4(
                         )
                 d_alpha = np.clip(dust_layer * custom_mask * (0.28 + 0.65 * s_norm), 0.0, 0.88)[..., None]
                 warped = roi_f + (255.0 - roi_f) * dust_tint * d_alpha
-
             else:
                 px_amp = 1.2 + 3.3 * s_norm
                 sx = xx - px_amp * custom_mask * np.sin(phase - yy * freq_y)
                 sy = yy - (px_amp * 0.25) * custom_mask * np.cos(phase - xx * freq_y)
                 warped = _bilinear_sample(roi_f, sx, sy)
-
             frame_buf[y1:y2, x1:x2] = np.clip(warped, 0, 255).astype(np.uint8)
-
             if camera_breathe:
                 scale = 1.0 + 0.011 * (1.0 - np.cos(phase))
                 inv_s = 1.0 / scale
@@ -1740,7 +1684,6 @@ def generate_flash_micro_motion_mp4(
                 proc.stdin.write(frame_pil.tobytes())
             else:
                 proc.stdin.write(frame_buf.tobytes())
-
         proc.stdin.close()
         stderr_out = proc.stderr.read().decode("utf-8", errors="ignore")
         proc.wait()
@@ -1769,20 +1712,17 @@ st.markdown(
 """,
     unsafe_allow_html=True,
 )
-
 available_prompts = fetch_prompts_from_sheet()
 char_list, char_summary = scan_available_characters()
 detected_font = find_chinese_font_path()
 MODELSCOPE_KEY = get_secret_multi(MODELSCOPE_API_KEY_SECRET_KEYS)
 PEXELS_KEY = get_secret_multi(PIXABAY_API_KEY_SECRET_KEYS)
-
 for _k in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "scene_cache_meta"):
     _existing_cache = st.session_state.get(_k)
     if isinstance(_existing_cache, dict):
         _store[_k] = _existing_cache
     else:
         st.session_state[_k] = _store[_k]
-
 with st.sidebar:
     st.header("📊 Google 表格数据")
     st.link_button("🔗 打开 Google 表格编辑", SHEET_EDIT_URL, use_container_width=True)
@@ -1791,18 +1731,15 @@ with st.sidebar:
         if st.session_state.get("_sheet_refresh_ts"):
             _sheet_preview_url += ("&" if "?" in _sheet_preview_url else "?") + f"_refresh={st.session_state['_sheet_refresh_ts']}"
         st.components.v1.iframe(_sheet_preview_url, height=580, scrolling=True)
-
 # ==============================================================================
 # 🖥️ 【主界面渲染区】
 # ==============================================================================
 st.title("🎬 Auto Video Studio")
 st.divider()
-
 # ------------------------------------------------------------------------------
 # 第一部分：草稿解析 -> 写入 motion-Script
 # ------------------------------------------------------------------------------
 st.subheader("1. 草稿拆解（生成三层 Motion 分镜）")
-
 c_info1, c_info2 = st.columns(2)
 with c_info1:
     if char_list:
@@ -1814,10 +1751,8 @@ with c_info2:
         st.caption(f"🔤 已加载中文字体：`{detected_font}`")
     else:
         st.warning("⚠️ 未检测到中文字体文件，请检查 `assets/Fonts` 目录。")
-
 prompt_keys = list(available_prompts.keys()) if isinstance(available_prompts, dict) else []
 default_prompt_idx = prompt_keys.index("Motion分镜") if "Motion分镜" in prompt_keys else 0
-
 c_p1, c_p2 = st.columns([1.2, 1])
 with c_p1:
     selected_prompt_name = st.selectbox("选择 Prompt 模板", prompt_keys, index=default_prompt_idx)
@@ -1827,7 +1762,6 @@ with c_p2:
         list(RECOMMENDED_MODELS.keys()),
         format_func=lambda k: RECOMMENDED_MODELS[k],
     )
-
 with st.expander("📝 查看 / 临时微调当前 Prompt", expanded=False):
     current_prompt_text = st.text_area(
         "Prompt 内容",
@@ -1835,9 +1769,7 @@ with st.expander("📝 查看 / 临时微调当前 Prompt", expanded=False):
         height=180,
         label_visibility="collapsed",
     )
-
 raw_story = st.text_area("输入草稿文案", height=160, placeholder="在此粘贴你要做成科普/解说视频的草稿文案...")
-
 if st.button("🚀 解析并追加写入 motion-Script", type="primary", use_container_width=True):
     if raw_story.strip():
         try:
@@ -1849,9 +1781,7 @@ if st.button("🚀 解析并追加写入 motion-Script", type="primary", use_con
             st.error(f"解析失败：{e}")
     else:
         st.warning("请先输入草稿文案。")
-
 st.divider()
-
 # ------------------------------------------------------------------------------
 # 第二部分：视觉画面生成与单镜预览（魔搭生图 + Pexels视频 + 图表立绘合成）
 # ------------------------------------------------------------------------------
@@ -1865,11 +1795,9 @@ with h_c2:
             fresh_records = fetch_motion_records_uncached()
             fetch_motion_records.clear()
             _restore_scene_media_for_records(fresh_records, allow_storage_restore=False)
-
             st.session_state["script_data"] = fresh_records
             st.session_state["shared_script_df"] = pd.DataFrame(fresh_records)
             _store["script_data"] = fresh_records
-
             # 用云端最新字段刷新当前页面的编辑框值。
             for idx, row in enumerate(fresh_records):
                 st.session_state[f"edit_bg_{idx}"] = str(row.get("背景提示词", "dark_grid"))
@@ -1889,8 +1817,6 @@ with h_c2:
             st.rerun()
         except Exception as e:
             st.error(f"同步 Google 表格失败：{e}")
-
-
 if MEDIA_CACHE_DRIVE_FOLDER_ID and DRIVE_BRIDGE_URL:
     st.caption("☁️ 素材持久化：通过个人 Gmail 授权的 Apps Script 写入 My Drive；只恢复当前表格有效序号对应的素材。")
     if st.button("测试 Google Drive 连接", key="test_drive_bridge", use_container_width=False):
@@ -1910,7 +1836,6 @@ else:
     )
 if st.session_state.get("_media_cache_error"):
     st.warning(f"素材缓存提示：{st.session_state['_media_cache_error']}")
-
 k_c1, k_c2 = st.columns(2)
 with k_c1:
     if MODELSCOPE_KEY:
@@ -1922,7 +1847,6 @@ with k_c2:
         st.success("✅ 已连接 Pexels 检索引擎")
     else:
         st.warning("⚠️ 未检测到 `PEXELS_API_KEY`（使用 `px:` 检索时需配置）")
-
 c_ms1, c_ms2 = st.columns([2, 1])
 with c_ms1:
     chosen_ms_model = st.selectbox(
@@ -1936,7 +1860,6 @@ with c_ms2:
     target_size = (1280, 720) if is_landscape else (720, 1280)
     ms_size_str = "1280x720" if is_landscape else "720x1280"
     px_orient_str = "landscape" if is_landscape else "portrait"
-
 try:
     # script_data 和素材 dict 仍保持旧页面使用的 Google 原始行索引，确保其他页面继续读取相同接口。
     # 本页 UI 另按“序号”排序；媒体文件在本地/Drive 上则直接按序号命名。
@@ -1945,7 +1868,6 @@ try:
     st.session_state["script_data"] = motion_records
     st.session_state["shared_script_df"] = pd.DataFrame(motion_records)
     _store["script_data"] = motion_records
-
     # 表格文字更新后，仅用现有原始缓存重建已存在的合成预览；不重新生成/覆盖图片或视频。
     if st.session_state.pop("_refresh_visual_after_sheet_sync", False):
         for _idx, _row in enumerate(motion_records):
@@ -1953,7 +1875,6 @@ try:
                 st.session_state["visual_cache"][_idx] = compose_motion_frame(
                     _row, st.session_state["bg_raw_cache"].get(_idx), target_size
                 )
-
     if motion_records:
         _seq_pairs = [
             (idx, row, normalize_scene_seq(row.get("序号", "")))
@@ -1965,7 +1886,6 @@ try:
             _duplicate_seq_error = True
         else:
             _duplicate_seq_error = False
-
         _display_pairs = sorted(
             [(idx, row) for idx, row, seq in _seq_pairs if seq],
             key=lambda pair: scene_seq_sort_key(pair[1].get("序号", "")),
@@ -1973,7 +1893,6 @@ try:
         _scene_seq_options = [seq for _, _, seq in sorted(
             _seq_pairs, key=lambda item: scene_seq_sort_key(item[2])
         ) if seq]
-
         if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的素材与合成预览", type="primary", use_container_width=True):
             progress = st.progress(0)
             status = st.empty()
@@ -1985,7 +1904,6 @@ try:
                 media_idx = idx
                 bg_prompt = st.session_state.get(f"edit_bg_{idx}", str(row.get("背景提示词", "dark_grid"))).strip()
                 status.info(f"正在处理第 {gen_no + 1}/{len(motion_records)} 行（镜头序号 {seq}）...")
-
                 try:
                     _source_kind = "px_video" if bg_prompt.lower().startswith(("px:", "px：")) else (
                         "dark_grid" if bg_prompt.lower() == "dark_grid" or not bg_prompt else "generated_image"
@@ -1998,7 +1916,6 @@ try:
                         ms_size_str, px_orient_str, offset
                     )
                     _record_scene_cache_meta(media_idx, row, bg_prompt, _source_kind)
-
                     latest_row = dict(row)
                     latest_row["背景提示词"] = bg_prompt
                     latest_row["图表类型"] = st.session_state.get(f"edit_ctype_{idx}", row.get("图表类型", "none"))
@@ -2006,17 +1923,14 @@ try:
                     latest_row["出场人物"] = st.session_state.get(f"edit_char_{idx}", row.get("出场人物", ""))
                     latest_row["人物位置"] = st.session_state.get(f"edit_cpos_{idx}", row.get("人物位置", "none"))
                     latest_row["标题文字"] = st.session_state.get(f"edit_title_{idx}", row.get("标题文字", ""))
-
                     comp_bytes = compose_motion_frame(
                         latest_row, st.session_state["bg_raw_cache"].get(media_idx), target_size
                     )
                     st.session_state["visual_cache"][media_idx] = comp_bytes
                 except Exception as e:
                     st.error(f"第 {seq} 镜处理失败：{e}")
-
                 progress.progress((gen_no + 1) / max(1, len(_generation_pairs)))
             status.success("全部镜头素材与预览生成完毕！请逐镜检查，不满意可单独修改重做。")
-
         st.markdown("---")
         # 手动清理仅作用于当前 Google 表格中已经不存在的序号；同步按钮不会触发清理。
         with st.expander("🧹 清理已不存在镜头的素材", expanded=False):
@@ -2028,7 +1942,6 @@ try:
                     st.rerun()
                 except Exception as e:
                     st.error(f"清理失败：{e}")
-
         for idx, row in _display_pairs:
             seq = normalize_scene_seq(row.get("序号", ""))
             desc = str(row.get("片段", "")).strip()
@@ -2041,10 +1954,8 @@ try:
             has_media = bool(raw_bg_bytes or video_bytes or preview_bytes or _is_dark_grid)
             has_vid = bool(video_bytes)
             badge = "🎬 已加载视频" if has_vid else ("✅ 已加载图片/画面" if has_media else "⚪ 待生成素材")
-
             with st.expander(f"🎞️ 镜头 {seq} ｜ {desc} ｜ {badge}", expanded=True):
                 col_prev, col_ctrl = st.columns([1.3, 1.7])
-
                 with col_prev:
                     if has_media:
                         # visual_cache 是派生预览；空缺时重建预览，不重新生成底图或视频。
@@ -2064,7 +1975,6 @@ try:
                                         current_meta["updated_at"] = time.time()
                                     _save_scene_cache_meta_file()
                                     st.rerun()
-
                         # 素材序号选择始终直接来自 Google 表格序号；目标已有素材时按方案 A 删除目标旧素材。
                         if not _duplicate_seq_error and (raw_bg_bytes or video_bytes):
                             _target_key = f"cache_target_seq_{idx}"
@@ -2086,7 +1996,6 @@ try:
                                         st.rerun()
                                     except Exception as e:
                                         st.error(f"调整素材序号失败：{e}")
-
                         if st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_{idx}", use_container_width=True):
                             try:
                                 _clear_scene_media(seq, media_idx)
@@ -2094,12 +2003,10 @@ try:
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"清空镜头 {seq} 素材失败：{e}")
-
                         if raw_bg_bytes:
                             if st.toggle("✨ 电影感局部微动工坊（自由涂抹 · 零扭曲）", value=False, key=f"open_motion_{idx}"):
                                 mask_rgba = None
                                 x_rng, y_rng = (36, 62), (35, 68)
-
                                 if HAS_CANVAS:
                                     b_c1, b_c2 = st.columns([1.2, 1])
                                     with b_c1:
@@ -2110,7 +2017,6 @@ try:
                                         )
                                     with b_c2:
                                         brush_w = st.slider("画笔粗细", 10, 80, 32, key=f"mbrush_{idx}")
-
                                     cw, ch = (400, 225) if is_landscape else (240, 426)
                                     canvas_bg = Image.open(BytesIO(raw_bg_bytes)).convert("RGB").resize(
                                         (cw, ch), Image.Resampling.LANCZOS
@@ -2139,7 +2045,6 @@ try:
                                         y_rng = st.slider("上下范围 (%)", 0, 100, (35, 68), key=f"my_{idx}")
                                     zone_jpg = draw_motion_zone_preview(raw_bg_bytes, x_rng, y_rng, is_landscape=is_landscape)
                                     st.image(zone_jpg, caption="红圈为特效生效区", use_container_width=True)
-
                                 mode_map = {
                                     "steam": "🍵热气袅袅", "glow": "🏮烛火暖光",
                                     "dust": "✨金色浮尘", "gentle_wave": "🍃极柔微风",
@@ -2153,7 +2058,6 @@ try:
                                 with m_c4:
                                     m_str = st.slider("特效强度", 1, 10, 6, key=f"mstr_{idx}")
                                 use_breathe = st.checkbox("🎥叠加极缓微推拉运镜", value=False, key=f"mbreathe_{idx}")
-
                                 if st.button("⚡ 生成微动并自动回传背景", key=f"gen_anim_{idx}", type="primary", use_container_width=True):
                                     if HAS_CANVAS and (mask_rgba is None or int(mask_rgba[:, :, 3].max()) <= 10):
                                         st.warning("请先用鼠标在上方图片里涂抹至少一处区域。")
@@ -2175,14 +2079,12 @@ try:
                                                 st.error(f"微动生成失败：{e}")
                     else:
                         st.info("尚未生成此镜素材，点击右侧按钮生成预览。")
-
                     # 对没有素材的镜头也提供定点清空入口（禁用状态，不会误删其他镜头）。
                     if not has_media:
                         st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_empty_{idx}", disabled=True, use_container_width=True)
-
                 with col_ctrl:
                     new_bg = st.text_area(
-                        "背景提示词（支持 dark_grid / px:英文关键词 / 中文插画描述）",
+                        "背景提示词",
                         value=str(row.get("背景提示词", "dark_grid")),
                         height=68,
                         key=f"edit_bg_{idx}",
@@ -2194,30 +2096,30 @@ try:
                         ct_idx = ctype_opts.index(cur_ct) if cur_ct in ctype_opts else 0
                         new_ct = st.selectbox("图表类型", ctype_opts, index=ct_idx, key=f"edit_ctype_{idx}")
                     with c_b:
-                        new_cd = st.text_input("图表数据 / 气泡文字", value=str(row.get("图表数据", "")), key=f"edit_cdata_{idx}")
-
+                        new_cd = st.text_input("图表数据", value=str(row.get("图表数据", "")), key=f"edit_cdata_{idx}")
+                    
                     c_c, c_d = st.columns(2)
                     with c_c:
+                        new_voice_actor = st.text_input("配音人物", value=str(row.get("配音人物", "")), key=f"edit_voice_actor_{idx}")
+                    with c_d:
+                        new_voice_tone = st.text_input("配音语气", value=str(row.get("配音语气", "")), key=f"edit_voice_tone_{idx}")
+                    
+                    new_voice_text = st.text_area("配音文字", value=str(row.get("配音文字", "")), height=80, key=f"edit_voice_text_{idx}")
+
+                    with st.expander("更多设置（人物/标题/片段信息）", expanded=False):
                         char_opts = [""] + char_list
                         cur_ch = str(row.get("出场人物", "")).strip()
                         ch_idx = char_opts.index(cur_ch) if cur_ch in char_opts else 0
                         new_ch = st.selectbox("出场人物", char_opts, index=ch_idx, key=f"edit_char_{idx}")
-                    with c_d:
+                        
                         pos_opts = ["none", "right", "left"]
                         cur_pos = str(row.get("人物位置", "none")).strip()
                         pos_idx = pos_opts.index(cur_pos) if cur_pos in pos_opts else 0
                         new_pos = st.selectbox("人物位置", pos_opts, index=pos_idx, key=f"edit_cpos_{idx}")
-
-                    new_title = st.text_input("屏幕标题文字（支持 | 分行和 [关键词] 高亮）", value=str(row.get("标题文字", "")), key=f"edit_title_{idx}")
-                    with st.expander("📝 编辑片段与配音信息（点击“更新表格信息”时一并写回）", expanded=False):
+                        
+                        new_title = st.text_input("标题文字（支持 | 分行和 [关键词] 高亮）", value=str(row.get("标题文字", "")), key=f"edit_title_{idx}")
                         new_segment = st.text_input("片段描述", value=str(row.get("片段", "")), key=f"edit_segment_{idx}")
                         new_duration = st.text_input("片段时长", value=str(row.get("片段时长", "")), key=f"edit_duration_{idx}")
-                        v_c1, v_c2 = st.columns(2)
-                        with v_c1:
-                            new_voice_actor = st.text_input("配音人物", value=str(row.get("配音人物", "")), key=f"edit_voice_actor_{idx}")
-                        with v_c2:
-                            new_voice_tone = st.text_input("配音语气", value=str(row.get("配音语气", "")), key=f"edit_voice_tone_{idx}")
-                        new_voice_text = st.text_area("配音文字", value=str(row.get("配音文字", "")), height=120, key=f"edit_voice_text_{idx}")
                         new_bg_audio = st.text_input("背景音", value=str(row.get("背景音", "")), key=f"edit_bg_audio_{idx}")
 
                     btn_regen, btn_update_sheet = st.columns(2)
@@ -2226,7 +2128,6 @@ try:
                         regen_clicked = st.button(btn_label, key=f"regen_bg_{idx}", use_container_width=True)
                     with btn_update_sheet:
                         update_sheet_clicked = st.button("📝 更新表格信息", key=f"update_sheet_{idx}", use_container_width=True)
-
                     if update_sheet_clicked:
                         try:
                             cur_fields = {
@@ -2258,7 +2159,6 @@ try:
                             st.rerun()
                         except Exception as e:
                             st.error(f"更新镜头 {seq} 的 Google 表格失败：{e}")
-
                     if regen_clicked:
                         with st.spinner(f"正在更新镜头 {seq} 的底层素材..."):
                             try:
@@ -2269,11 +2169,9 @@ try:
                                 cur_cpos = st.session_state.get(f"edit_cpos_{idx}", str(row.get("人物位置", "none")))
                                 cur_title = st.session_state.get(f"edit_title_{idx}", str(row.get("标题文字", "")))
                                 media_idx = idx
-
                                 st.session_state.setdefault("px_offset_map", {})
                                 next_offset = st.session_state["px_offset_map"].get(media_idx, 0) + 1
                                 st.session_state["px_offset_map"][media_idx] = next_offset
-
                                 _regen_source = (
                                     "regenerated_px_video" if cur_bg.lower().startswith(("px:", "px："))
                                     else ("dark_grid" if not cur_bg.strip() or cur_bg.strip().lower() == "dark_grid" else "regenerated_image")
@@ -2298,7 +2196,6 @@ try:
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"更新素材失败：{e}")
-
                     with st.expander("📤 手动上传", expanded=False):
                         uploaded_media = st.file_uploader(
                             "支持 PNG/JPG/WEBP 图片或 MP4/MOV/WEBM 视频（建议 30MB 以内）",
@@ -2328,7 +2225,6 @@ try:
                                         st.error(f"导入失败：{e}")
                         else:
                             st.session_state.pop(f"_upload_sig_{idx}", None)
-
         _ready_scene_count = sum(
             1 for idx, row in enumerate(motion_records)
             if _has_cache_entry(idx)

@@ -1003,8 +1003,11 @@ def render_full_video(
                 ) if bg_motion_kind == "video" else None
                 if probe and probe.returncode == 0 and "audio" in probe.stdout and bgm_volume > 0:
                     audio_inputs.extend(["-stream_loop", "-1", "-fflags", "+genpts", "-i", raw_vid_path])
+                    
+                    video_audio_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
                     filter_parts.append(
                         f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                        f"atrim=start={video_audio_start:.6f},"
                         f"asetpts=N/SR/TB,volume={bgm_volume}[pxa{in_idx}]"
                     )
                     mix_labels.append(f"[pxa{in_idx}]")
@@ -1041,8 +1044,18 @@ def render_full_video(
                     vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 else:
                     vid_inputs.extend(["-stream_loop", "-1", "-fflags", "+genpts", "-i", raw_vid_path])
+                # 连续视频：从本片段对应的原视频时间位置开始解码
+                video_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
+
+                video_trim = (
+                    f"trim=start={video_start:.6f},setpts=PTS-STARTPTS,"
+                    if bg_motion_kind == "video" and video_start > 0
+                    else ""
+                )
+
                 vf_chains.append(
-                    f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"[0:v]{video_trim}"
+                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={w}:{h},fps={fps},settb=AVTB,setpts=N/({fps}*TB),"
                     f"setsar=1,format=yuv420p[bg0]"
                 )
@@ -1884,6 +1897,9 @@ def _build_ready_scenes(records, caches):
     ready_scenes = []
     last_bg = None
     timeline_cursor = 0.0
+   
+    last_video_source_key = None  # 记录连续视频的来源和已播放时长
+    last_video_elapsed = 0.0      # 记录连续视频的来源和已播放时长
 
     for idx, row in enumerate(records):
         seq = _norm_seq_id(row, idx)
@@ -2056,6 +2072,32 @@ def _build_ready_scenes(records, caches):
 
         bg_motion_bytes = current_bg["bytes"] if current_bg["kind"] in ("video", "gif", "animated_image") else None
         raw_bg_bytes = current_bg["bytes"] if current_bg["kind"] == "image" else None
+
+# ============================================================
+# 连续视频播放：计算当前片段在原始视频中的起播时间
+# ============================================================
+        bg_video_start = 0.0
+
+        if current_bg["kind"] == "video" and bg_motion_bytes:
+            video_source_key = current_bg.get("fingerprint") or hashlib.sha256(bg_motion_bytes).hexdigest()[:12]
+
+            if video_source_key == last_video_source_key:
+# 同一个视频连续使用：从上一片段结束的位置继续
+                bg_video_start = last_video_elapsed
+            else:
+# 新视频：从0秒开始
+                bg_video_start = 0.0
+                last_video_elapsed = 0.0
+
+# 累计当前片段的播放时长
+            last_video_elapsed = bg_video_start + duration
+            last_video_source_key = video_source_key
+
+        else:
+# 遇到图片、GIF、暗色网格等，结束上一段视频连续播放
+            last_video_source_key = None
+            last_video_elapsed = 0.0
+
         character_path, character_status, character_position = _character_asset_info(row)
 
         # 将每个表格时长映射到全片连续 30fps 帧边界。
@@ -2088,6 +2130,7 @@ def _build_ready_scenes(records, caches):
             "bg_motion_bytes": bg_motion_bytes,
             "px_video_bytes": bg_motion_bytes if current_bg["kind"] == "video" else None,
             "bg_media_kind": "gif" if current_bg["kind"] in ("gif", "animated_image") else current_bg["kind"],
+            "bg_video_start": bg_video_start,
             "bg_preview_bytes": current_bg.get("preview"),
             "bg_source_desc": current_bg["source"],
             "bg_origin_seq": current_bg.get("origin"),
@@ -2127,7 +2170,7 @@ with col_refresh:
 
 # 刷新按钮只在用户点击时重新抓表、重新匹配；普通 Streamlit rerun 不再重算缓存映射。
 # 逐镜卡片展示的就是本次 render_plan，点击生成时直接消费同一个对象，不再二次抓取/二次选素材。
-PLAN_VERSION = 4
+PLAN_VERSION = 5
 plan_ready = (
     st.session_state.get("_p4_render_plan_version") == PLAN_VERSION
     and isinstance(st.session_state.get("_p4_render_plan"), list)

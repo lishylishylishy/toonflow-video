@@ -1089,9 +1089,9 @@ if "script_data" in st.session_state and st.session_state.script_data:
                     progress.progress((g_idx + 1) / len(groups))
                     if len(groups) > 3 and (g_idx + 1) % 3 == 0 and (g_idx + 1) < len(groups):
                         status.text(
-                            "为避免触发免费版 3次/分钟 频率限制，等待 21 秒后继续..."
+                            "为避免触发限制，等待 3 秒后继续..."
                         )
-                        time.sleep(21)
+                        time.sleep(3)
 
                 status.text("全部生成并缓存在网页中！")
                 st.success(

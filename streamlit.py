@@ -121,7 +121,11 @@ TITLE_AUTO_WRAP = True
 TITLE_MAX_WIDTH_RATIO = 0.75
 BUBBLE_TITLE_MAX_WIDTH_RATIO = 0.7
 
-# 5. 人物避让图表
+# 5. 人物立绘尺寸参数
+CHAR_HEIGHT_RATIO = 0.88                        # 人物高度占画面高度比例
+CHAR_MARGIN_X_RATIO = 0.04                      # 人物距离左右屏幕边缘的水平边距比例
+
+# 6. 图表人物避让配置
 CHART_AVOID_CHAR_ENABLE = True
 CHART_AVOID_CHAR_RATIO = 0.20
 
@@ -843,7 +847,7 @@ def _drive_bridge_request(action: str, **payload) -> dict:
         # Apps Script ContentService 会将 POST 响应重定向到 googleusercontent；
         # requests 默认跟随该重定向，最终读取 Apps Script 返回的 JSON。
         response = requests.post(
-            DRIDGE_BRIDGE_URL,
+            DRIVE_BRIDGE_URL,
             json=request_body,
             headers={"Content-Type": "application/json"},
             timeout=240,
@@ -1725,12 +1729,12 @@ for _k in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "s
         st.session_state[_k] = _store[_k]
 with st.sidebar:
     st.header("📊 Google 表格数据")
-    st.link_button("🔗 打开 Google 表格编辑", SHEET_EDIT_URL, use_container_width=True)
+    st.link_button("🔗 打开 Google 表格编辑", SHEET_EDIT_URL, width="stretch")
     with st.expander("📋 表格实时预览（可切换查看）", expanded=True):
         _sheet_preview_url = SHEET_EMBED_URL
         if st.session_state.get("_sheet_refresh_ts"):
             _sheet_preview_url += ("&" if "?" in _sheet_preview_url else "?") + f"_refresh={st.session_state['_sheet_refresh_ts']}"
-        st.components.v1.iframe(_sheet_preview_url, height=580, scrolling=True)
+        st.iframe(_sheet_preview_url, height=580, scrolling=True)
 # ==============================================================================
 # 🖥️ 【主界面渲染区】
 # ==============================================================================
@@ -1770,7 +1774,7 @@ with st.expander("📝 查看 / 临时微调当前 Prompt", expanded=False):
         label_visibility="collapsed",
     )
 raw_story = st.text_area("输入草稿文案", height=160, placeholder="在此粘贴你要做成科普/解说视频的草稿文案...")
-if st.button("🚀 解析并追加写入 motion-Script", type="primary", use_container_width=True):
+if st.button("🚀 解析并追加写入 motion-Script", type="primary", width="stretch"):
     if raw_story.strip():
         try:
             process_and_append_motion(raw_story, current_prompt_text, selected_model)
@@ -1789,7 +1793,7 @@ h_c1, h_c2 = st.columns([4, 1])
 with h_c1:
     st.subheader("2. 视觉画面生成与单镜确认（AI 插画 / Pexels 实拍视频 + 图表合成）")
 with h_c2:
-    if st.button("🔄 同步表格信息", use_container_width=True):
+    if st.button("🔄 同步表格信息", width="stretch"):
         try:
             # 直接读取 Google Sheets；不写表格、不替换/删除任何素材字节。
             fresh_records = fetch_motion_records_uncached()
@@ -1819,7 +1823,7 @@ with h_c2:
             st.error(f"同步 Google 表格失败：{e}")
 if MEDIA_CACHE_DRIVE_FOLDER_ID and DRIVE_BRIDGE_URL:
     st.caption("☁️ 素材持久化：通过个人 Gmail 授权的 Apps Script 写入 My Drive；只恢复当前表格有效序号对应的素材。")
-    if st.button("测试 Google Drive 连接", key="test_drive_bridge", use_container_width=False):
+    if st.button("测试 Google Drive 连接", key="test_drive_bridge", width="stretch"):
         try:
             _drive_health = _drive_bridge_request("ping")
             st.session_state.pop("_media_cache_error", None)
@@ -1893,7 +1897,7 @@ try:
         _scene_seq_options = [seq for _, _, seq in sorted(
             _seq_pairs, key=lambda item: scene_seq_sort_key(item[2])
         ) if seq]
-        if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的素材与合成预览", type="primary", use_container_width=True):
+        if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的素材与合成预览", type="primary", width="stretch"):
             progress = st.progress(0)
             status = st.empty()
             _generation_pairs = sorted(
@@ -1935,7 +1939,7 @@ try:
         # 手动清理仅作用于当前 Google 表格中已经不存在的序号；同步按钮不会触发清理。
         with st.expander("🧹 清理已不存在镜头的素材", expanded=False):
             st.caption("只清理当前 motion-Script 已不存在的序号对应的素材文件；当前有效序号的素材不会被删除。")
-            if st.button("确认清理不存在镜头的素材", key="cleanup_orphan_scene_media", use_container_width=True):
+            if st.button("确认清理不存在镜头的素材", key="cleanup_orphan_scene_media", width="stretch"):
                 try:
                     _cleanup_orphan_scene_media(motion_records)
                     st.success("已清理不存在镜头的旧素材；当前表格有效镜头的素材保持不变。")
@@ -1966,7 +1970,7 @@ try:
                         if has_vid:
                             with st.expander("▶️ 播放当前动态背景视频片段", expanded=False):
                                 st.video(video_bytes)
-                                if st.button("↩️ 还原为静态背景图", key=f"undo_vid_{idx}", use_container_width=True):
+                                if st.button("↩️ 还原为静态背景图", key=f"undo_vid_{idx}", width="stretch"):
                                     st.session_state["px_video_cache"].pop(media_idx, None)
                                     _save_vid_disk(media_idx, None)
                                     current_meta = st.session_state.get("scene_cache_meta", {}).get(media_idx, {})
@@ -1986,7 +1990,7 @@ try:
                                 key=_target_key,
                             )
                             st.caption("调整后，目标镜头原有素材会被删除；当前素材接管目标序号，原镜头变为空素材。")
-                            if st.button("确认调整素材片段序号", key=f"move_cache_seq_{idx}", use_container_width=True):
+                            if st.button("确认调整素材片段序号", key=f"move_cache_seq_{idx}", width="stretch"):
                                 if _selected_cache_seq != seq:
                                     try:
                                         _move_scene_media(
@@ -1996,7 +2000,7 @@ try:
                                         st.rerun()
                                     except Exception as e:
                                         st.error(f"调整素材序号失败：{e}")
-                        if st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_{idx}", use_container_width=True):
+                        if st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_{idx}", width="stretch"):
                             try:
                                 _clear_scene_media(seq, media_idx)
                                 st.success(f"已清空镜头 {seq} 的素材；其他镜头不受影响。")
@@ -2058,7 +2062,7 @@ try:
                                 with m_c4:
                                     m_str = st.slider("特效强度", 1, 10, 6, key=f"mstr_{idx}")
                                 use_breathe = st.checkbox("🎥叠加极缓微推拉运镜", value=False, key=f"mbreathe_{idx}")
-                                if st.button("⚡ 生成微动并自动回传背景", key=f"gen_anim_{idx}", type="primary", use_container_width=True):
+                                if st.button("⚡ 生成微动并自动回传背景", key=f"gen_anim_{idx}", type="primary", width="stretch"):
                                     if HAS_CANVAS and (mask_rgba is None or int(mask_rgba[:, :, 3].max()) <= 10):
                                         st.warning("请先用鼠标在上方图片里涂抹至少一处区域。")
                                     else:
@@ -2081,7 +2085,7 @@ try:
                         st.info("尚未生成此镜素材，点击右侧按钮生成预览。")
                     # 对没有素材的镜头也提供定点清空入口（禁用状态，不会误删其他镜头）。
                     if not has_media:
-                        st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_empty_{idx}", disabled=True, use_container_width=True)
+                        st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_empty_{idx}", disabled=True, width="stretch")
                 with col_ctrl:
                     new_bg = st.text_area(
                         "背景提示词",

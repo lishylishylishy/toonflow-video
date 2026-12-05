@@ -1066,12 +1066,22 @@ def render_full_video(
                     else ""
                 )
 
-                vf_chains.append(
-                    f"[0:v]{video_trim}"
-                    f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                    f"crop={w}:{h},fps={fps},settb=AVTB,setpts=N/({fps}*TB),"
-                    f"setsar=1,format=yuv420p[bg0]"
-                )
+                if bg_motion_kind == "video":
+                    vf_chains.append(
+                        f"[0:v]{video_trim}"
+                        f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                        f"crop={w}:{h},fps={fps},settb=AVTB,setpts=N/({fps}*TB),"
+                        f"tpad=stop_mode=clone:stop_duration={dur + 1.0:.3f},"
+                        f"setsar=1,format=yuv420p[bg0]"
+                    )
+                else:
+                    vf_chains.append(
+                        f"[0:v]{video_trim}"
+                        f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                        f"crop={w}:{h},fps={fps},settb=AVTB,setpts=N/({fps}*TB),"
+                        f"setsar=1,format=yuv420p[bg0]"
+                    )
+
             else:
                 bg_img_path = os.path.join(tmpdir, f"bg_{i}.jpg")
                 if sc.get("raw_bg_bytes"):

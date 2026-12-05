@@ -1002,7 +1002,7 @@ def render_full_video(
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
                 ) if bg_motion_kind == "video" else None
                 if probe and probe.returncode == 0 and "audio" in probe.stdout and bgm_volume > 0:
-                    audio_inputs.extend(["-stream_loop", "-1", "-fflags", "+genpts", "-i", raw_vid_path])
+                    audio_inputs.extend(["-fflags", "+genpts", "-i", raw_vid_path])
                     
                     video_audio_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
                     filter_parts.append(
@@ -1043,9 +1043,22 @@ def render_full_video(
                 if bg_motion_kind == "gif":
                     vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 else:
-                    vid_inputs.extend(["-stream_loop", "-1", "-fflags", "+genpts", "-i", raw_vid_path])
+                    vid_inputs.extend(["-fflags", "+genpts", "-i", raw_vid_path])
                 # 连续视频：从本片段对应的原视频时间位置开始解码
                 video_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
+                # 停帧模式：累计起播点不能超过素材长度，否则 trim 取不到帧（FFmpeg 会直接崩）
+                if bg_motion_kind == "video" and video_start > 0:
+                    try:
+                        _p = subprocess.run(
+                            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                             "-of", "csv=p=0", raw_vid_path],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                        )
+                        _src = float((_p.stdout or "0").strip())
+                        if _src > 0:
+                            video_start = min(video_start, max(0.0, _src - 0.5))
+                    except Exception:
+                        pass
 
                 video_trim = (
                     f"trim=start={video_start:.6f},setpts=PTS-STARTPTS,"

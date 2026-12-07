@@ -51,7 +51,7 @@ TIMELINE_DESC_RATIO = 0.035                     # 时间轴节点下方说明小
 # 5. 底部硬字幕字号与位置配置
 CAPTION_RATIO_LANDSCAPE = 0.024                 # 16:9 横屏字幕字号比例（1080p 约 26px）
 CAPTION_RATIO_PORTRAIT = 0.015                  # 9:16 竖屏字幕字号比例
-CAPTION_MARGIN_V_RATIO = 0.018                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
+CAPTION_MARGIN_V_RATIO = 0.022                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
 
 # 6. 卡片动效速度与出场节奏（Q弹放大 + 微晃）
 CARD_ANIM_SPEED = 0.55                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）
@@ -91,8 +91,8 @@ CHART_AVOID_CHAR_ENABLE = True           # 有人物时图表是否自动避让
 CHART_AVOID_CHAR_RATIO = 0.20            # 人物侧图表避让的宽度比例（占画面总宽度）
 
 # 10. 画框视频轨道配置（位于背景素材上方、左侧显示，播完停在最后一帧，保留音频）
-FRAME_VIDEO_WIDTH_RATIO = 0.70           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）
-FRAME_VIDEO_MAX_HEIGHT_RATIO = 0.70      # 画框最大高度占画面总高度比例
+FRAME_VIDEO_WIDTH_RATIO = 0.60           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）
+FRAME_VIDEO_MAX_HEIGHT_RATIO = 0.60      # 画框最大高度占画面总高度比例
 FRAME_VIDEO_CENTER_X_RATIO = 0.45        # 画框水平中心位置（0.50 为屏幕正中，0.56 略偏右避开左侧人物）
 FRAME_VIDEO_CENTER_Y_RATIO = 0.55        # 画框垂直中心位置（0.50 为正中，略偏下避开顶部标题）
 FRAME_VIDEO_AUDIO_GAIN = 1.0             # 画框视频自带音频的混音音量增益

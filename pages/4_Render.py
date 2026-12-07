@@ -874,85 +874,6 @@ def create_silent_wav(duration: float, sr: int = 24000) -> bytes:
     return buf.getvalue()
 
 
-@lru_cache(maxsize=256)
-def _probe_media_duration(path: str) -> float:
-    """读取媒体文件总时长（秒）；读取失败返回 0.0。"""
-    try:
-        proc = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "csv=p=0", path],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        return max(0.0, float((proc.stdout or "0").strip())) if proc.returncode == 0 else 0.0
-    except Exception:
-        return 0.0
-
-
-def _safe_video_start(path: str, start: float, fps: int) -> float:
-    """起播点不能超过素材时长，否则取不到画面。"""
-    start = max(0.0, float(start or 0.0))
-    if start <= 0.0:
-        return 0.0
-    dur = _probe_media_duration(path)
-    return min(start, max(0.0, dur - 0.5)) if dur > 0 else start
-
-
-def _make_bg_exact_video(src_path: str, out_path: str, start: float, dur: float,
-                         size: tuple, fps: int) -> bool:
-    """
-    把背景视频做成“正好够本镜用”的一段：素材播完就定格最后一帧。
-    只用 -ss / loop / scale / crop / fps / trim / concat 这些最基础的滤镜，
-    不依赖 tpad，避免不同 FFmpeg 版本行为不一致。
-    """
-    w, h = int(size[0]), int(size[1])
-    dur = max(0.1, float(dur))
-    pad = dur + 1.0                      # 多补 1 秒，交给主链的 trim=end_frame 精确截断
-    start = max(0.0, float(start))
-    still_png = out_path + ".last.png"
-    scale_chain = (
-        f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={w}:{h},fps={fps},format=yuv420p"
-    )
-    try:
-        # 1) 抽素材的最后一帧（-update 1 会逐帧覆盖同一张图，留下的就是最后一帧）
-        subprocess.run(
-            ["ffmpeg", "-y", "-sseof", "-1", "-i", src_path, "-update", "1", "-q:v", "2", still_png],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-        )
-        if not (os.path.isfile(still_png) and os.path.getsize(still_png) > 0):
-            return False
-
-        remain = max(0.0, _probe_media_duration(src_path) - start)
-        still_part = f"[1:v]{scale_chain},trim=duration={pad:.3f},setpts=PTS-STARTPTS"
-        if remain >= 0.10:
-            # 2) 素材尾段 + 静帧，拼成一段够长的视频
-            graph = (
-                f"[0:v]{scale_chain},trim=duration={dur:.3f},setpts=PTS-STARTPTS[a];"
-                f"{still_part}[b];"
-                f"[a][b]concat=n=2:v=1:a=0,trim=duration={pad:.3f},"
-                f"setpts=PTS-STARTPTS,format=yuv420p[v]"
-            )
-        else:
-            # 起播点已经越过素材末尾：整段直接用定格帧
-            graph = f"{still_part},format=yuv420p[v]"
-
-        run_ffmpeg([
-            "ffmpeg", "-y", "-ss", f"{start:.3f}", "-i", src_path,
-            "-loop", "1", "-i", still_png,
-            "-filter_complex", graph, "-map", "[v]", "-t", f"{pad:.3f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-threads", "2",
-            "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr", out_path,
-        ])
-        return os.path.isfile(out_path) and os.path.getsize(out_path) > 1024
-    except Exception:
-        return False
-    finally:
-        try:
-            os.remove(still_png)
-        except OSError:
-            pass
-
-
 def run_ffmpeg(cmd: list[str]):
     # 默认日志级别改为 error，避免长视频把大量 FFmpeg 日志堆进 1GB 进程内存。
     cmd = list(cmd)
@@ -1081,7 +1002,7 @@ def render_full_video(
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
                 ) if bg_motion_kind == "video" else None
                 if probe and probe.returncode == 0 and "audio" in probe.stdout and bgm_volume > 0:
-                    audio_inputs.extend(["-fflags", "+genpts", "-i", raw_vid_path])
+                    audio_inputs.extend(["-stream_loop", "-1", "-fflags", "+genpts", "-i", raw_vid_path])
                     
                     video_audio_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
                     filter_parts.append(
@@ -1118,23 +1039,13 @@ def render_full_video(
                 if not os.path.exists(raw_vid_path):
                     with open(raw_vid_path, "wb") as f:
                         f.write(bg_motion_bytes)
-                # 连续视频：从本片段对应的原视频时间位置开始解码
-                video_start = 0.0
-                if bg_motion_kind == "video":
-                    video_start = _safe_video_start(raw_vid_path, sc.get("bg_video_start", 0.0), fps)
-                    # 素材比本镜短：先把背景补成“播完定格最后一帧”的整段视频。
-                    # 主滤镜链拿到的永远是一条够长的普通视频，不再依赖 tpad 补帧。
-                    if _probe_media_duration(raw_vid_path) - video_start < dur - 0.02:
-                        _exact_path = os.path.join(tmpdir, f"bg_exact_{i}.mp4")
-                        if _make_bg_exact_video(raw_vid_path, _exact_path, video_start, dur, (w, h), fps):
-                            raw_vid_path = _exact_path
-                            video_start = 0.0
-
-                # GIF 保持循环；视频只解码一次，不足部分已在上一步补成定格帧。
+                # MP4/AI 视频/PX 视频/GIF 均作为底层动态背景；循环、统一帧率并重建 PTS。
                 if bg_motion_kind == "gif":
                     vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 else:
-                    vid_inputs.extend(["-fflags", "+genpts", "-i", raw_vid_path])
+                    vid_inputs.extend(["-stream_loop", "-1", "-fflags", "+genpts", "-i", raw_vid_path])
+                # 连续视频：从本片段对应的原视频时间位置开始解码
+                video_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
 
                 video_trim = (
                     f"trim=start={video_start:.6f},setpts=PTS-STARTPTS,"
@@ -2477,4 +2388,3 @@ if isinstance(saved_video, str) and os.path.isfile(saved_video) and os.path.gets
             )
 else:
     st.info("还没有可预览的成片。先完成素材匹配，再点击「生成并替换最终 MP4」。")
-#（注：内容由AI生成）

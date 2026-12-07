@@ -848,7 +848,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     pts.append((px, py, label, disp_v, raw_v))
 
                 line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts], COLOR_THEME_ACCENT, width=max(3, int(h * 0.002)))
+                draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts],(255,255,255), width=max(3, int(h * 0.002)))
                 lbuf = BytesIO()
                 line_c.save(lbuf, format="PNG")
                 layers.append({"png": lbuf.getvalue(), "start": 0.65, "dir": "right", "cue": None, "role": "chart"})

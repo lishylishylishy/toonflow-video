@@ -91,10 +91,10 @@ CHART_AVOID_CHAR_ENABLE = True           # 有人物时图表是否自动避让
 CHART_AVOID_CHAR_RATIO = 0.20            # 人物侧图表避让的宽度比例（占画面总宽度）
 
 # 10. 画框视频轨道配置（位于背景素材上方、左侧显示，播完停在最后一帧，保留音频）
-FRAME_VIDEO_WIDTH_RATIO = 0.70           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）
-FRAME_VIDEO_MAX_HEIGHT_RATIO = 0.82      # 画框最大高度占画面总高度比例
-FRAME_VIDEO_MARGIN_X_RATIO = 0.22        # 画框距离画面左边缘的水平边距比例
-FRAME_VIDEO_CENTER_Y_RATIO = 0.54        # 画框垂直中心位置（0.50 为正中，略偏下避开顶部标题）
+FRAME_VIDEO_WIDTH_RATIO = 0.55           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）
+FRAME_VIDEO_MAX_HEIGHT_RATIO = 0.70      # 画框最大高度占画面总高度比例
+FRAME_VIDEO_MARGIN_X_RATIO = 0.25        # 画框距离画面左边缘的水平边距比例
+FRAME_VIDEO_CENTER_Y_RATIO = 0.56        # 画框垂直中心位置（0.50 为正中，略偏下避开顶部标题）
 FRAME_VIDEO_AUDIO_GAIN = 1.0             # 画框视频自带音频的混音音量增益
 
 # ==============================================================================

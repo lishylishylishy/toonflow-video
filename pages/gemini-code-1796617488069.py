@@ -691,7 +691,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         bw = max(int(w * 0.16), text_w + int(w * 0.06))
         bh = int(h * 0.088)
         bx = ((area_left + area_right) // 2) - bw // 2
-        by = int(h * 0.54)
+        by = int(h * 0.62) # ← 原来是 0.54，改成 0.62 往下移（约下移 8% 屏幕高度，想再低可调到 0.65）
 
         draw_metal_box(c, (bx, by, bx + bw, by + bh), bh // 2, COLOR_THEME_PRIMARY, a_top=185, a_bot=85)
         text_x = bx + (bw - text_w) // 2
@@ -778,7 +778,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         cards = _parse_kv_pairs(chart_data)
         if cards:
             count = len(cards)
-            gap = int(w * 0.02)
+            gap = int(w * 0.12)
             card_w = max(int(w * 0.14), (area_w - gap * (count - 1)) // count)
             card_top = int(h * 0.32)
             card_bottom = int(h * 0.78)

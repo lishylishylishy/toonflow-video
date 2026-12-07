@@ -713,7 +713,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             last_x = area_right - card_w // 2
             step = (last_x - first_x) // max(1, count - 1) if count > 1 else 0
 
-            line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            line_c = Image.new("RGBA", (w, h), COLOR_THEME_ACCENT)
             draw_metal_line(ImageDraw.Draw(line_c), [(first_x, cy), (last_x, cy)], COLOR_THEME_PRIMARY, width=max(3, int(h * 0.004)))
             lbuf = BytesIO()
             line_c.save(lbuf, format="PNG")

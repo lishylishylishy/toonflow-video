@@ -778,8 +778,8 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         cards = _parse_kv_pairs(chart_data)
         if cards:
             count = len(cards)
-            gap = int(w * 0.12)
-            card_w = min(int(w * 0.21), max(int(w * 0.12), (area_w - gap * (count - 1)) // count))
+            gap = int(w * 0.05)
+            card_w = min(int(w * 0.35), max(int(w * 0.12), (area_w - gap * (count - 1)) // count))
             card_top = int(h * 0.32)
             card_bottom = int(h * 0.78)
             header_h = int(h * 0.15)

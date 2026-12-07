@@ -671,7 +671,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     fill=(*TITLE_SHADOW_COLOR, TITLE_SHADOW_ALPHA),
                     font=font_sub
                 )
-            b_draw.text((sub_x, sub_y), sub_str, fill=COLOR_SUBTITLE, font=font_sub)
+            b_draw.text((sub_x, sub_y), sub_str, fill=COLOR_TITLE_MAIN, font=font_sub)
 
         if title_raw:
             buf = BytesIO()

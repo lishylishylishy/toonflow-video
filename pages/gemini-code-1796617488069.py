@@ -49,9 +49,9 @@ CARD_FONT_RATIO = 0.040                         # 卡片正文、柱状图/折�
 TIMELINE_DESC_RATIO = 0.035                     # 时间轴节点下方说明小字比例
 
 # 5. 底部硬字幕字号与位置配置
-CAPTION_RATIO_LANDSCAPE = 0.030                 # 16:9 横屏字幕字号比例（1080p 约 26px）
+CAPTION_RATIO_LANDSCAPE = 0.130                 # 16:9 横屏字幕字号比例（1080p 约 26px）
 CAPTION_RATIO_PORTRAIT = 0.015                  # 9:16 竖屏字幕字号比例
-CAPTION_MARGIN_V_RATIO = 0.130                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
+CAPTION_MARGIN_V_RATIO = 0.050                  # 字幕距离画面最底部的距离比例（越小越靠下，推荐 0.012~0.018）
 
 # 6. 卡片动效速度与出场节奏（Q弹放大 + 微晃）
 CARD_ANIM_SPEED = 0.55                          # 单张卡片弹性弹出+晃动定格的总耗时（秒，推荐 0.45~0.65）

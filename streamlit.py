@@ -49,6 +49,8 @@ def get_global_store() -> dict:
         "px_video_cache": {},
         "px_offset_map": {},
         "visual_cache": {},
+        "frame_video_cache": {},
+        "frame_video_mode_map": {},
         "scene_cache_meta": {},
         "audio_cache": {},
         "voice_cache": {},
@@ -58,8 +60,11 @@ def get_global_store() -> dict:
     }
 _store = get_global_store()
 _store.setdefault("scene_cache_meta", {})
+_store.setdefault("frame_video_cache", {})
+_store.setdefault("frame_video_mode_map", {})
 _SHARED_PAGE_CACHE_KEYS = (
     "bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache",
+    "frame_video_cache", "frame_video_mode_map",
     "scene_cache_meta", "audio_cache", "voice_cache", "sfx_cache", "sfx_final_cache",
 )
 for _key in _SHARED_PAGE_CACHE_KEYS:
@@ -156,6 +161,12 @@ MODELSCOPE_IMG_MODELS = {
     "Qwen/Qwen-Image-2512": "🎨 Qwen-Image-2512（魔搭 · 高清精绘）",
     "black-forest-labs/FLUX.1-dev": "✨ FLUX.1-dev（魔搭 · 质感插画）",
 }
+FRAME_MODE_LABELS = {
+    "none": "无",
+    "self": "本镜独立画框视频",
+    "continue": "延续上一镜画框视频",
+}
+
 def get_secret_multi(keys: list[str], default=""):
     for k in keys:
         try:
@@ -733,9 +744,9 @@ def scene_seq_sort_key(value):
         return (1, seq.casefold(), seq)
 def _seq_token(seq: str) -> str:
     return quote(normalize_scene_seq(seq), safe="")
-def _scene_asset_names(seq: str) -> tuple[str, str]:
+def _scene_asset_names(seq: str) -> tuple[str, str, str]:
     token = _seq_token(seq)
-    return f"scene_{token}_bg.bin", f"scene_{token}_vid.mp4"
+    return f"scene_{token}_bg.bin", f"scene_{token}_vid.mp4", f"scene_{token}_frame.mp4"
 def _scene_asset_path(name: str) -> str:
     return os.path.join(MEDIA_CACHE_DIR, name)
 def _drive_bridge_request(action: str, **payload) -> dict:
@@ -859,8 +870,13 @@ def _write_local_blob(name: str, data: bytes):
         f.write(data)
     os.replace(temp_path, path)
 def _write_seq_blob(seq: str, kind: str, data: bytes | None):
-    bg_name, vid_name = _scene_asset_names(seq)
-    name = bg_name if kind == "bg" else vid_name
+    bg_name, vid_name, frame_name = _scene_asset_names(seq)
+    if kind == "bg":
+        name = bg_name
+    elif kind == "frame":
+        name = frame_name
+    else:
+        name = vid_name
     if data:
         _write_local_blob(name, data)
         if kind == "bg":
@@ -883,8 +899,11 @@ def _delete_legacy_index_blob(prefix: str, idx: int):
     _drive_delete_blob(name)
 def _current_scene_seq_for_idx(idx: int) -> str:
     item = st.session_state.get("scene_cache_meta", {}).get(int(idx), {})
-    if isinstance(item, dict):
+    if isinstance(item, dict) and normalize_scene_seq(item.get("seq")):
         return normalize_scene_seq(item.get("seq"))
+    records = st.session_state.get("script_data") or _store.get("script_data") or []
+    if 0 <= int(idx) < len(records):
+        return normalize_scene_seq(records[int(idx)].get("序号", ""))
     return ""
 def _save_bg_disk(idx: int, data):
     seq = _current_scene_seq_for_idx(idx)
@@ -916,6 +935,20 @@ def _save_vid_disk(idx: int, data):
         _delete_legacy_index_blob("vid", idx)
     except Exception as e:
         _cache_write_error(f"视频素材持久化失败（镜头 {seq}）：{e}")
+def _save_frame_vid_disk(idx: int, data):
+    seq = _current_scene_seq_for_idx(idx)
+    if not seq:
+        name = f"frame_{idx}.mp4"
+        path = _scene_asset_path(name)
+        if data:
+            _write_local_blob(name, data)
+        elif os.path.exists(path):
+            os.remove(path)
+        return
+    try:
+        _write_seq_blob(seq, "frame", data)
+    except Exception as e:
+        _cache_write_error(f"画框视频持久化失败（镜头 {seq}）：{e}")
 def _save_scene_cache_meta_file():
     meta = st.session_state.setdefault("scene_cache_meta", {})
     name = "scene_cache_meta.json"
@@ -957,8 +990,13 @@ def _load_saved_meta(file_map: dict) -> dict:
             _cache_write_error(f"读取素材索引元数据失败：{e}")
     return {int(k): v for k, v in saved.items() if str(k).lstrip("-").isdigit() and isinstance(v, dict)}
 def _read_seq_blob(seq: str, kind: str, file_map: dict) -> bytes | None:
-    bg_name, vid_name = _scene_asset_names(seq)
-    name = bg_name if kind == "bg" else vid_name
+    bg_name, vid_name, frame_name = _scene_asset_names(seq)
+    if kind == "bg":
+        name = bg_name
+    elif kind == "frame":
+        name = frame_name
+    else:
+        name = vid_name
     local_path = _scene_asset_path(name)
     if os.path.isfile(local_path):
         with open(local_path, "rb") as f:
@@ -996,7 +1034,7 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
     if st.session_state.get("_media_cache_record_signature") == signature:
         if not allow_storage_restore or st.session_state.get("_media_cache_storage_signature") == signature:
             return
-    for key in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "scene_cache_meta"):
+    for key in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "frame_video_cache", "frame_video_mode_map", "scene_cache_meta"):
         st.session_state.setdefault(key, {})
     old_records = st.session_state.get("script_data")
     if not isinstance(old_records, list) or not old_records:
@@ -1024,7 +1062,7 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
     for old_idx, old_row in enumerate(old_records):
         old_seq_by_idx.setdefault(old_idx, normalize_scene_seq(old_row.get("序号", "")))
     if not old_seq_by_idx:
-        for old_idx in set(st.session_state["bg_raw_cache"]) | set(st.session_state["px_video_cache"]):
+        for old_idx in set(st.session_state["bg_raw_cache"]) | set(st.session_state["px_video_cache"]) | set(st.session_state["frame_video_cache"]):
             if isinstance(old_idx, int) and 0 <= old_idx < len(records):
                 old_seq_by_idx[old_idx] = normalize_scene_seq(records[old_idx].get("序号", ""))
     def _remap_cache(cache: dict, keep_only_same_index: bool = False) -> dict:
@@ -1046,11 +1084,15 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
     old_vid_cache = st.session_state["px_video_cache"]
     old_visual_cache = st.session_state["visual_cache"]
     old_offset_map = st.session_state["px_offset_map"]
+    old_frame_vid_cache = st.session_state["frame_video_cache"]
+    old_frame_mode_map = st.session_state["frame_video_mode_map"]
     for _key, _new_values in (
         ("bg_raw_cache", _remap_cache(old_bg_cache)),
         ("px_video_cache", _remap_cache(old_vid_cache)),
         ("visual_cache", _remap_cache(old_visual_cache)),
         ("px_offset_map", _remap_cache(old_offset_map)),
+        ("frame_video_cache", _remap_cache(old_frame_vid_cache)),
+        ("frame_video_mode_map", _remap_cache(old_frame_mode_map)),
     ):
         st.session_state[_key].clear()
         st.session_state[_key].update(_new_values)
@@ -1065,6 +1107,8 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
         if new_idx is not None and isinstance(item, dict):
             new_meta[new_idx] = dict(item)
             new_meta[new_idx]["seq"] = seq
+            if item.get("frame_mode") in FRAME_MODE_LABELS:
+                st.session_state["frame_video_mode_map"].setdefault(new_idx, item["frame_mode"])
     st.session_state["scene_cache_meta"].clear()
     st.session_state["scene_cache_meta"].update(new_meta)
     if allow_storage_restore:
@@ -1086,6 +1130,16 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
                 except Exception as e:
                     storage_restore_success = False
                     _cache_write_error(f"恢复镜头 {seq} 视频失败：{e}")
+            if not st.session_state["frame_video_cache"].get(idx):
+                try:
+                    fdata = _read_seq_blob(seq, "frame", file_map)
+                    if fdata:
+                        st.session_state["frame_video_cache"][idx] = fdata
+                        if st.session_state["frame_video_mode_map"].get(idx) not in ("self", "continue"):
+                            st.session_state["frame_video_mode_map"][idx] = "self"
+                except Exception as e:
+                    storage_restore_success = False
+                    _cache_write_error(f"恢复镜头 {seq} 画框视频失败：{e}")
             legacy_indices = [k for k, v in old_seq_by_idx.items() if v == seq]
             if not legacy_indices and idx < len(records):
                 legacy_indices = [idx]
@@ -1104,14 +1158,22 @@ def _restore_scene_media_for_records(records: list[dict], allow_storage_restore:
                     except Exception as e:
                         storage_restore_success = False
                         _cache_write_error(f"迁移镜头 {seq} 的旧缓存失败：{e}")
-            if st.session_state["bg_raw_cache"].get(idx) or st.session_state["px_video_cache"].get(idx):
+            if (
+                st.session_state["bg_raw_cache"].get(idx)
+                or st.session_state["px_video_cache"].get(idx)
+                or st.session_state["frame_video_cache"].get(idx)
+                or st.session_state["frame_video_mode_map"].get(idx) in ("self", "continue")
+            ):
                 if idx not in st.session_state["scene_cache_meta"]:
                     st.session_state["scene_cache_meta"][idx] = {
                         "seq": seq, "bg_prompt": str(row.get("背景提示词", "") or "").strip(),
                         "source": "restored", "updated_at": time.time(),
+                        "frame_mode": st.session_state["frame_video_mode_map"].get(idx, "none"),
                     }
                 else:
                     st.session_state["scene_cache_meta"][idx]["seq"] = seq
+                    if st.session_state["frame_video_mode_map"].get(idx):
+                        st.session_state["scene_cache_meta"][idx]["frame_mode"] = st.session_state["frame_video_mode_map"][idx]
     st.session_state["_media_cache_record_signature"] = signature
     st.session_state["_disk_cache_loaded"] = True
     if allow_storage_restore:
@@ -1124,8 +1186,31 @@ def _record_scene_cache_meta(idx: int, row: dict, bg_prompt: str | None = None, 
         raise ValueError("当前行缺少 Google 表格‘序号’，不能保存或覆盖素材。")
     prompt = str(bg_prompt if bg_prompt is not None else row.get("背景提示词", "") or "").strip()
     meta = st.session_state.setdefault("scene_cache_meta", {})
-    meta[int(idx)] = {"seq": raw_seq, "bg_prompt": prompt, "source": source, "updated_at": time.time()}
+    prev = dict(meta.get(int(idx), {})) if isinstance(meta.get(int(idx)), dict) else {}
+    frame_mode = st.session_state.get("frame_video_mode_map", {}).get(int(idx), prev.get("frame_mode", "none"))
+    prev.update({
+        "seq": raw_seq,
+        "bg_prompt": prompt,
+        "source": source,
+        "frame_mode": frame_mode,
+        "updated_at": time.time(),
+    })
+    meta[int(idx)] = prev
     _save_scene_cache_meta_file()
+def _set_scene_frame_mode(idx: int, row: dict, mode: str):
+    norm_mode = mode if mode in FRAME_MODE_LABELS else "none"
+    st.session_state.setdefault("frame_video_mode_map", {})[int(idx)] = norm_mode
+    raw_seq = normalize_scene_seq(row.get("序号", ""))
+    if raw_seq:
+        meta = st.session_state.setdefault("scene_cache_meta", {})
+        prev = dict(meta.get(int(idx), {})) if isinstance(meta.get(int(idx)), dict) else {}
+        prev.setdefault("seq", raw_seq)
+        prev.setdefault("bg_prompt", str(row.get("背景提示词", "") or "").strip())
+        prev.setdefault("source", "frame_video_only")
+        prev["frame_mode"] = norm_mode
+        prev["updated_at"] = time.time()
+        meta[int(idx)] = prev
+        _save_scene_cache_meta_file()
 def _has_cache_entry(cache_idx: int) -> bool:
     bg_data = st.session_state.get("bg_raw_cache", {}).get(cache_idx)
     video_data = st.session_state.get("px_video_cache", {}).get(cache_idx)
@@ -1153,10 +1238,11 @@ def _allocate_cache_idx_for_scene(seq, row_idx: int) -> int:
             return idx
     raise ValueError(f"当前 Google 表格中不存在镜头序号 {target}。")
 def _delete_scene_assets(seq: str, idx: int | None = None):
-    bg_name, vid_name = _scene_asset_names(seq)
+    bg_name, vid_name, frame_name = _scene_asset_names(seq)
     _drive_delete_blob(bg_name)
     _drive_delete_blob(vid_name)
-    for name in (bg_name, vid_name):
+    _drive_delete_blob(frame_name)
+    for name in (bg_name, vid_name, frame_name):
         path = _scene_asset_path(name)
         if os.path.exists(path):
             os.remove(path)
@@ -1169,8 +1255,12 @@ def _clear_scene_media(seq: str, idx: int):
     st.session_state.get("px_video_cache", {}).pop(idx, None)
     st.session_state.get("visual_cache", {}).pop(idx, None)
     st.session_state.get("px_offset_map", {}).pop(idx, None)
+    st.session_state.get("frame_video_cache", {}).pop(idx, None)
+    st.session_state.get("frame_video_mode_map", {}).pop(idx, None)
     st.session_state.get("scene_cache_meta", {}).pop(idx, None)
     st.session_state.pop(f"_upload_sig_{idx}", None)
+    st.session_state.pop(f"_frame_upload_sig_{idx}", None)
+    st.session_state.pop(f"frame_mode_sel_{idx}", None)
     _save_scene_cache_meta_file()
 def _move_scene_media(source_idx: int, source_seq: str, target_seq: str, records: list[dict], target_size):
     source_seq = normalize_scene_seq(source_seq)
@@ -1189,43 +1279,60 @@ def _move_scene_media(source_idx: int, source_seq: str, target_seq: str, records
         raise ValueError(f"目标序号 {target_seq} 不在当前 Google 表格中。")
     bg_bytes = st.session_state.get("bg_raw_cache", {}).get(source_idx)
     video_bytes = st.session_state.get("px_video_cache", {}).get(source_idx)
-    if not bg_bytes and not video_bytes:
+    frame_bytes = st.session_state.get("frame_video_cache", {}).get(source_idx)
+    frame_mode = st.session_state.get("frame_video_mode_map", {}).get(source_idx, "none")
+    if not bg_bytes and not video_bytes and not frame_bytes:
         raise ValueError(f"镜头 {source_seq} 当前没有可移动的图片或视频素材。")
     old_meta = dict(st.session_state.get("scene_cache_meta", {}).get(source_idx, {}))
     _write_seq_blob(target_seq, "bg", bg_bytes if bg_bytes else None)
     _write_seq_blob(target_seq, "vid", video_bytes if video_bytes else None)
+    _write_seq_blob(target_seq, "frame", frame_bytes if frame_bytes else None)
     _delete_legacy_index_blob("bg", target_idx)
     _delete_legacy_index_blob("vid", target_idx)
     _delete_scene_assets(source_seq, source_idx)
     st.session_state["bg_raw_cache"].pop(source_idx, None)
     st.session_state["px_video_cache"].pop(source_idx, None)
     st.session_state["visual_cache"].pop(source_idx, None)
+    st.session_state["frame_video_cache"].pop(source_idx, None)
+    st.session_state["frame_video_mode_map"].pop(source_idx, None)
     st.session_state["scene_cache_meta"].pop(source_idx, None)
     st.session_state["bg_raw_cache"].pop(target_idx, None)
     st.session_state["px_video_cache"].pop(target_idx, None)
     st.session_state["visual_cache"].pop(target_idx, None)
+    st.session_state["frame_video_cache"].pop(target_idx, None)
+    st.session_state["frame_video_mode_map"].pop(target_idx, None)
     if bg_bytes:
         st.session_state["bg_raw_cache"][target_idx] = bg_bytes
     if video_bytes:
         st.session_state["px_video_cache"][target_idx] = video_bytes
+    if frame_bytes:
+        st.session_state["frame_video_cache"][target_idx] = frame_bytes
+    if frame_mode in FRAME_MODE_LABELS and frame_mode != "none":
+        st.session_state["frame_video_mode_map"][target_idx] = frame_mode
     old_offset = st.session_state.get("px_offset_map", {}).pop(source_idx, 0)
     st.session_state.setdefault("px_offset_map", {})[target_idx] = old_offset
     st.session_state.setdefault("scene_cache_meta", {})[target_idx] = {
         "seq": target_seq, "bg_prompt": old_meta.get("bg_prompt", ""),
-        "source": old_meta.get("source", "reassigned"), "updated_at": time.time(),
+        "source": old_meta.get("source", "reassigned"),
+        "frame_mode": frame_mode if frame_mode in FRAME_MODE_LABELS else "none",
+        "updated_at": time.time(),
     }
     st.session_state["visual_cache"][target_idx] = compose_motion_frame(target_row, bg_bytes, target_size)
     st.session_state.pop(f"cache_target_seq_{source_idx}", None)
     st.session_state[f"cache_target_seq_{target_idx}"] = target_seq
     st.session_state.pop(f"_upload_sig_{source_idx}", None)
     st.session_state.pop(f"_upload_sig_{target_idx}", None)
+    st.session_state.pop(f"_frame_upload_sig_{source_idx}", None)
+    st.session_state.pop(f"_frame_upload_sig_{target_idx}", None)
+    st.session_state.pop(f"frame_mode_sel_{source_idx}", None)
+    st.session_state.pop(f"frame_mode_sel_{target_idx}", None)
     _save_scene_cache_meta_file()
 def _cleanup_orphan_scene_media(records: list[dict]):
     active = {normalize_scene_seq(row.get("序号", "")) for row in records if normalize_scene_seq(row.get("序号", ""))}
     file_map = _drive_list_cache_files(refresh=True) if MEDIA_CACHE_DRIVE_FOLDER_ID else {}
     meta = st.session_state.get("scene_cache_meta", {})
     for name, item in list(file_map.items()):
-        match = re.match(r"^scene_(.+)_(bg\.bin|vid\.mp4)$", name)
+        match = re.match(r"^scene_(.+)_(bg\.bin|vid\.mp4|frame\.mp4)$", name)
         if not match:
             continue
         scene_seq = normalize_scene_seq(unquote(match.group(1)))
@@ -1233,15 +1340,15 @@ def _cleanup_orphan_scene_media(records: list[dict]):
             _drive_delete_blob(name)
             continue
     for name in list(file_map):
-        if re.match(r"^(bg_\d+\.bin|vid_\d+\.mp4)$", name):
+        if re.match(r"^(bg_\d+\.bin|vid_\d+\.mp4|frame_\d+\.mp4)$", name):
             _drive_delete_blob(name)
     for name in os.listdir(MEDIA_CACHE_DIR):
-        if re.match(r"^(bg_\d+\.bin|vid_\d+\.mp4)$", name):
+        if re.match(r"^(bg_\d+\.bin|vid_\d+\.mp4|frame_\d+\.mp4)$", name):
             path = _scene_asset_path(name)
             if os.path.exists(path):
                 os.remove(path)
     for name in os.listdir(MEDIA_CACHE_DIR):
-        match = re.match(r"^scene_(.+)_(bg\.bin|vid\.mp4)$", name)
+        match = re.match(r"^scene_(.+)_(bg\.bin|vid\.mp4|frame\.mp4)$", name)
         if match and normalize_scene_seq(unquote(match.group(1))) not in active:
             path = _scene_asset_path(name)
             if os.path.exists(path):
@@ -1532,7 +1639,7 @@ char_list, char_summary = scan_available_characters()
 detected_font = find_chinese_font_path()
 MODELSCOPE_KEY = get_secret_multi(MODELSCOPE_API_KEY_SECRET_KEYS)
 PEXELS_KEY = get_secret_multi(PIXABAY_API_KEY_SECRET_KEYS)
-for _k in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "scene_cache_meta"):
+for _k in ("bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "frame_video_cache", "frame_video_mode_map", "scene_cache_meta"):
     _existing_cache = st.session_state.get(_k)
     if isinstance(_existing_cache, dict):
         _store[_k] = _existing_cache
@@ -1699,6 +1806,28 @@ try:
         _scene_seq_options = [seq for _, _, seq in sorted(
             _seq_pairs, key=lambda item: scene_seq_sort_key(item[2])
         ) if seq]
+
+        # 计算画框视频跨片段继承链，方便界面实时提示
+        _frame_inherit_source = {}
+        _active_frame_origin_seq = None
+        _active_frame_has_bytes = False
+        for _disp_idx, _disp_row in _display_pairs:
+            _disp_seq = normalize_scene_seq(_disp_row.get("序号", ""))
+            _f_bytes = st.session_state.get("frame_video_cache", {}).get(_disp_idx)
+            _f_mode = st.session_state.get("frame_video_mode_map", {}).get(_disp_idx)
+            if _f_mode not in FRAME_MODE_LABELS:
+                _f_mode = "self" if _f_bytes else "none"
+            if _f_mode == "self":
+                _active_frame_origin_seq = _disp_seq
+                _active_frame_has_bytes = bool(_f_bytes)
+                _frame_inherit_source[_disp_idx] = (_disp_seq, _active_frame_has_bytes)
+            elif _f_mode == "continue":
+                _frame_inherit_source[_disp_idx] = (_active_frame_origin_seq, _active_frame_has_bytes)
+            else:
+                _active_frame_origin_seq = None
+                _active_frame_has_bytes = False
+                _frame_inherit_source[_disp_idx] = (None, False)
+
         if st.button(f"🎨 一键生成全部 {len(motion_records)} 个镜头的素材与合成预览", type="primary", width="stretch"):
             progress = st.progress(0)
             status = st.empty()
@@ -1753,11 +1882,19 @@ try:
             raw_bg_bytes = st.session_state["bg_raw_cache"].get(media_idx)
             video_bytes = st.session_state["px_video_cache"].get(media_idx)
             preview_bytes = st.session_state["visual_cache"].get(media_idx)
+            frame_video_bytes = st.session_state.get("frame_video_cache", {}).get(media_idx)
+            cur_frame_mode = st.session_state.get("frame_video_mode_map", {}).get(media_idx)
+            if cur_frame_mode not in FRAME_MODE_LABELS:
+                cur_frame_mode = "self" if frame_video_bytes else "none"
             _meta_item = st.session_state.get("scene_cache_meta", {}).get(media_idx, {})
             _is_dark_grid = isinstance(_meta_item, dict) and _meta_item.get("source") == "dark_grid"
             has_media = bool(raw_bg_bytes or video_bytes or preview_bytes or _is_dark_grid)
             has_vid = bool(video_bytes)
             badge = "🎬 已加载视频" if has_vid else ("✅ 已加载图片/画面" if has_media else "⚪ 待生成素材")
+            if cur_frame_mode == "self" and frame_video_bytes:
+                badge += " ｜ 🖼️ 独立画框"
+            elif cur_frame_mode == "continue":
+                badge += " ｜ 🖼️ 延续画框"
             with st.expander(f"🎞️ 镜头 {seq} ｜ {desc} ｜ {badge}", expanded=True):
                 col_prev, col_ctrl = st.columns([1.3, 1.7])
                 with col_prev:
@@ -1778,7 +1915,7 @@ try:
                                         current_meta["updated_at"] = time.time()
                                     _save_scene_cache_meta_file()
                                     st.rerun()
-                        if not _duplicate_seq_error and (raw_bg_bytes or video_bytes):
+                        if not _duplicate_seq_error and (raw_bg_bytes or video_bytes or frame_video_bytes):
                             _target_key = f"cache_target_seq_{idx}"
                             if st.session_state.get(_target_key) not in _scene_seq_options:
                                 st.session_state[_target_key] = seq
@@ -1880,7 +2017,16 @@ try:
                     else:
                         st.info("尚未生成此镜素材，点击右侧按钮生成预览。")
                     if not has_media:
-                        st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_empty_{idx}", disabled=True, width="stretch")
+                        if frame_video_bytes:
+                            if st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_fonly_{idx}", width="stretch"):
+                                try:
+                                    _clear_scene_media(seq, media_idx)
+                                    st.success(f"已清空镜头 {seq} 的素材。")
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"清空镜头 {seq} 素材失败：{e}")
+                        else:
+                            st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_empty_{idx}", disabled=True, width="stretch")
                 with col_ctrl:
                     new_bg = st.text_area(
                         "背景提示词", value=str(row.get("背景提示词", "dark_grid")),
@@ -1918,6 +2064,64 @@ try:
                         new_segment = st.text_input("片段描述", value=str(row.get("片段", "")), key=f"edit_segment_{idx}")
                         new_duration = st.text_input("片段时长", value=str(row.get("片段时长", "")), key=f"edit_duration_{idx}")
                         new_bg_audio = st.text_input("背景音", value=str(row.get("背景音", "")), key=f"edit_bg_audio_{idx}")
+
+                    # 🖼️ 独立画框视频轨道（背景上方 · 左侧显示 · 不循环播完停最后一帧 · 保留音频）
+                    with st.expander("🖼️ 画框视频轨道（背景上方 · 左侧显示）", expanded=bool(frame_video_bytes or cur_frame_mode != "none")):
+                        mode_keys = list(FRAME_MODE_LABELS.keys())
+                        mode_idx = mode_keys.index(cur_frame_mode) if cur_frame_mode in mode_keys else 0
+                        chosen_frame_mode = st.selectbox(
+                            "画框视频模式",
+                            mode_keys,
+                            index=mode_idx,
+                            format_func=lambda k: FRAME_MODE_LABELS[k],
+                            key=f"frame_mode_sel_{idx}",
+                        )
+                        if chosen_frame_mode != cur_frame_mode:
+                            _set_scene_frame_mode(media_idx, row, chosen_frame_mode)
+                            st.rerun()
+
+                        if chosen_frame_mode == "self":
+                            uploaded_frame_vid = st.file_uploader(
+                                "上传画框视频（MP4/MOV/WEBM，建议 30MB 以内；不循环，播完停在最后一帧）",
+                                type=["mp4", "mov", "webm", "mkv"],
+                                key=f"frame_vid_upload_{idx}",
+                            )
+                            if uploaded_frame_vid is not None:
+                                f_bytes = uploaded_frame_vid.getvalue()
+                                f_sig = hashlib.sha256(f_bytes).hexdigest()
+                                if st.session_state.get(f"_frame_upload_sig_{idx}") != f_sig:
+                                    with st.spinner(f"正在保存镜头 {seq} 的画框视频并同步至 Drive..."):
+                                        try:
+                                            st.session_state.setdefault("frame_video_cache", {})[media_idx] = f_bytes
+                                            _set_scene_frame_mode(media_idx, row, "self")
+                                            _save_frame_vid_disk(media_idx, f_bytes)
+                                            st.session_state[f"_frame_upload_sig_{idx}"] = f_sig
+                                            st.rerun()
+                                        except Exception as e:
+                                            st.error(f"画框视频导入失败：{e}")
+                            else:
+                                st.session_state.pop(f"_frame_upload_sig_{idx}", None)
+
+                            if frame_video_bytes:
+                                st.video(frame_video_bytes)
+                                if st.button("🗑️ 移除本镜画框视频", key=f"del_frame_vid_{idx}", width="stretch"):
+                                    st.session_state.get("frame_video_cache", {}).pop(media_idx, None)
+                                    st.session_state.pop(f"_frame_upload_sig_{idx}", None)
+                                    _save_frame_vid_disk(media_idx, None)
+                                    _set_scene_frame_mode(media_idx, row, "none")
+                                    st.rerun()
+                            else:
+                                st.caption("请上传画框视频；后续连续镜头选择「延续上一镜画框视频」即可接力播放。")
+                        elif chosen_frame_mode == "continue":
+                            origin_seq, origin_ready = _frame_inherit_source.get(media_idx, (None, False))
+                            if origin_seq and origin_ready:
+                                st.success(f"🔗 已衔接镜头 {origin_seq} 的画框视频，将按合并时长连续播放（播完停在最后一帧）。")
+                            elif origin_seq:
+                                st.warning(f"⚠️ 当前指向镜头 {origin_seq}，但该镜头尚未上传画框视频。")
+                            else:
+                                st.warning("⚠️ 前序没有可延续的独立画框视频，渲染时本镜将按「无」处理。")
+                        else:
+                            st.caption("当前片段不显示画框视频（若前序有连续画框视频，到本镜会自动结束）。")
 
                     btn_regen, btn_update_sheet = st.columns(2)
                     btn_label = "🔄 换一个背景" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 AI 重绘背景"

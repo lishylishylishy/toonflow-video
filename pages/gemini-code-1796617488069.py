@@ -693,7 +693,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         bx = ((area_left + area_right) // 2) - bw // 2
         by = int(h * 0.58) # ← 原来是 0.54，改成 0.62 往下移（约下移 8% 屏幕高度，想再低可调到 0.65）
 
-        draw_metal_box(c, (bx, by, bx + bw, by + bh), bh // 2, COLOR_THEME_PRIMARY, a_top=185, a_bot=85)
+        draw_metal_box(c, (bx, by, bx + bw, by + bh), bh // 2, COLOR_SUBTITLE, a_top=185, a_bot=85)
         text_x = bx + (bw - text_w) // 2
         text_y = by + (bh - text_h) // 2 - b_tb[1]
         d.text((text_x, text_y), chart_data, fill=COLOR_TITLE_MAIN, font=font_md)

@@ -1327,4 +1327,4 @@ def render_full_video(
         # 4. 无缝拼接全片分镜
         status_box.info("🔗 正在无缝拼接全片分镜、叠加全局背景音乐与烧录高清字幕...")
         concat_txt = os.path.join(tmpdir, "concat.txt")
-        with open(concat_txt, "w", encoding
+        with open(concat_txt, "w", encoding)

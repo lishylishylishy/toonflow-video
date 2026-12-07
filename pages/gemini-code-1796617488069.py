@@ -35,7 +35,7 @@ FONT_FILE_TITLE = "SUPERheavy.ttf"              # 【粗体】用于顶部主标
 FONT_FILE_BODY = "heavyPOP.ttf"                 # 【正文字体】用于副标题、卡片内容、时间轴及底部字幕
 
 # 3. 画面配色自定义区（RGB 颜色值，按需直接修改数字即可）
-COLOR_TITLE_MAIN = (222, 222, 222)              # 主标题普通文字颜色（默认白）
+COLOR_TITLE_MAIN = (255, 255, 255)              # 主标题普通文字颜色（默认白）
 COLOR_TITLE_HIGHLIGHT = (250, 204, 21)          # 主标题 [方括号] 强调词颜色（默认金黄）
 COLOR_SUBTITLE = (220, 230, 245)                # 顶部副标题颜色（默认浅银蓝）
 COLOR_THEME_PRIMARY = (10, 10, 10)            # 图表/卡片默认主色调（默认黑）

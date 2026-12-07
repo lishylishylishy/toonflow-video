@@ -824,12 +824,12 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
 
             # 2. 画底部横线（使用 plot_left ~ plot_right）
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            axis_color = (250, 204, 21)
+            axis_color = COLOR_THEME_PRIMARY
             draw_metal_line(
                 ImageDraw.Draw(axis_c),
                 [(plot_left, area_bottom), (plot_right, area_bottom)],
                 axis_color,
-                width=max(2, int(h * 0.003)),
+                width=max(2, int(h * 0.001)), # ← 线条粗细就在这里改
             )
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")

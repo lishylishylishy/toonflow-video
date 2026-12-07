@@ -370,13 +370,29 @@ def process_and_append_motion(raw_text, selected_prompt, model_name):
         raise RuntimeError("AI 未返回有效的分镜列表，请检查 Prompt 格式。")
     try:
         ws_motion = sh.worksheet(TAB_NAME_MOTION)
-        if not ws_motion.row_values(1):
-            ws_motion.append_row(MOTION_HEADERS)
+        raw_first_row = ws_motion.row_values(1)
+        sheet_headers = [str(h).strip() for h in raw_first_row]
+        if not any(sheet_headers):
+            sheet_headers = list(MOTION_HEADERS)
+            ws_motion.append_row(sheet_headers)
     except Exception:
         ws_motion = sh.add_worksheet(title=TAB_NAME_MOTION, rows="100", cols="20")
-        ws_motion.append_row(MOTION_HEADERS)
-    rows_to_add = [[str(item.get(col, "")) for col in MOTION_HEADERS] for item in motion_new]
-    ws_motion.append_rows(rows_to_add)
+        sheet_headers = list(MOTION_HEADERS)
+        ws_motion.append_row(sheet_headers)
+
+    rows_to_add = []
+    for item in motion_new:
+        if not isinstance(item, dict):
+            continue
+        norm_item = {str(k).strip(): v for k, v in item.items()}
+        row_values = [
+            "" if not col or norm_item.get(col) is None else str(norm_item.get(col, ""))
+            for col in sheet_headers
+        ]
+        rows_to_add.append(row_values)
+
+    if rows_to_add:
+        ws_motion.append_rows(rows_to_add, value_input_option="RAW")
     fetch_motion_records.clear()
 # ==============================================================================
 # 🎥 【Pexels 视频检索 & 魔搭生图 & 三层画面合成引擎】
@@ -2027,45 +2043,8 @@ try:
                                     st.error(f"清空镜头 {seq} 素材失败：{e}")
                         else:
                             st.button("🗑️ 清空本镜素材", key=f"clear_scene_media_empty_{idx}", disabled=True, width="stretch")
-                with col_ctrl:
-                    new_bg = st.text_area(
-                        "背景提示词", value=str(row.get("背景提示词", "dark_grid")),
-                        height=68, key=f"edit_bg_{idx}",
-                    )
-                    c_a, c_b = st.columns(2)
-                    with c_a:
-                        ctype_opts = ["none", "timeline", "card", "bar", "line", "bubble"]
-                        cur_ct = str(row.get("图表类型", "none")).strip()
-                        ct_idx = ctype_opts.index(cur_ct) if cur_ct in ctype_opts else 0
-                        new_ct = st.selectbox("图表类型", ctype_opts, index=ct_idx, key=f"edit_ctype_{idx}")
-                    with c_b:
-                        new_cd = st.text_input("图表数据", value=str(row.get("图表数据", "")), key=f"edit_cdata_{idx}")
-                    
-                    c_c, c_d = st.columns(2)
-                    with c_c:
-                        new_voice_actor = st.text_input("配音人物", value=str(row.get("配音人物", "")), key=f"edit_voice_actor_{idx}")
-                    with c_d:
-                        new_voice_tone = st.text_input("配音语气", value=str(row.get("配音语气", "")), key=f"edit_voice_tone_{idx}")
-                    
-                    new_voice_text = st.text_area("配音文字", value=str(row.get("配音文字", "")), height=80, key=f"edit_voice_text_{idx}")
 
-                    with st.expander("更多设置（人物/标题/片段信息）", expanded=False):
-                        char_opts = [""] + char_list
-                        cur_ch = str(row.get("出场人物", "")).strip()
-                        ch_idx = char_opts.index(cur_ch) if cur_ch in char_opts else 0
-                        new_ch = st.selectbox("出场人物", char_opts, index=ch_idx, key=f"edit_char_{idx}")
-                        
-                        pos_opts = ["none", "right", "left"]
-                        cur_pos = str(row.get("人物位置", "none")).strip()
-                        pos_idx = pos_opts.index(cur_pos) if cur_pos in pos_opts else 0
-                        new_pos = st.selectbox("人物位置", pos_opts, index=pos_idx, key=f"edit_cpos_{idx}")
-                        
-                        new_title = st.text_input("标题文字（支持 | 分行和 [关键词] 高亮）", value=str(row.get("标题文字", "")), key=f"edit_title_{idx}")
-                        new_segment = st.text_input("片段描述", value=str(row.get("片段", "")), key=f"edit_segment_{idx}")
-                        new_duration = st.text_input("片段时长", value=str(row.get("片段时长", "")), key=f"edit_duration_{idx}")
-                        new_bg_audio = st.text_input("背景音", value=str(row.get("背景音", "")), key=f"edit_bg_audio_{idx}")
-
-                    # 🖼️ 独立画框视频轨道（背景上方 · 左侧显示 · 不循环播完停最后一帧 · 保留音频）
+                    # 🖼️ 独立画框视频轨道（已移至左侧与背景图预览同侧）
                     with st.expander("🖼️ 画框视频轨道（背景上方 · 左侧显示）", expanded=bool(frame_video_bytes or cur_frame_mode != "none")):
                         mode_keys = list(FRAME_MODE_LABELS.keys())
                         mode_idx = mode_keys.index(cur_frame_mode) if cur_frame_mode in mode_keys else 0
@@ -2122,6 +2101,44 @@ try:
                                 st.warning("⚠️ 前序没有可延续的独立画框视频，渲染时本镜将按「无」处理。")
                         else:
                             st.caption("当前片段不显示画框视频（若前序有连续画框视频，到本镜会自动结束）。")
+
+                with col_ctrl:
+                    c_c, c_d = st.columns(2)
+                    with c_c:
+                        new_voice_actor = st.text_input("配音人物", value=str(row.get("配音人物", "")), key=f"edit_voice_actor_{idx}")
+                    with c_d:
+                        new_voice_tone = st.text_input("配音语气", value=str(row.get("配音语气", "")), key=f"edit_voice_tone_{idx}")
+
+                    new_voice_text = st.text_area("配音文字", value=str(row.get("配音文字", "")), height=80, key=f"edit_voice_text_{idx}")
+
+                    new_bg = st.text_area(
+                        "背景提示词", value=str(row.get("背景提示词", "dark_grid")),
+                        height=68, key=f"edit_bg_{idx}",
+                    )
+                    c_a, c_b = st.columns(2)
+                    with c_a:
+                        ctype_opts = ["none", "timeline", "card", "bar", "line", "bubble"]
+                        cur_ct = str(row.get("图表类型", "none")).strip()
+                        ct_idx = ctype_opts.index(cur_ct) if cur_ct in ctype_opts else 0
+                        new_ct = st.selectbox("图表类型", ctype_opts, index=ct_idx, key=f"edit_ctype_{idx}")
+                    with c_b:
+                        new_cd = st.text_input("图表数据", value=str(row.get("图表数据", "")), key=f"edit_cdata_{idx}")
+
+                    with st.expander("更多设置（人物/标题/片段信息）", expanded=False):
+                        char_opts = [""] + char_list
+                        cur_ch = str(row.get("出场人物", "")).strip()
+                        ch_idx = char_opts.index(cur_ch) if cur_ch in char_opts else 0
+                        new_ch = st.selectbox("出场人物", char_opts, index=ch_idx, key=f"edit_char_{idx}")
+                        
+                        pos_opts = ["none", "right", "left"]
+                        cur_pos = str(row.get("人物位置", "none")).strip()
+                        pos_idx = pos_opts.index(cur_pos) if cur_pos in pos_opts else 0
+                        new_pos = st.selectbox("人物位置", pos_opts, index=pos_idx, key=f"edit_cpos_{idx}")
+                        
+                        new_title = st.text_input("标题文字（支持 | 分行和 [关键词] 高亮）", value=str(row.get("标题文字", "")), key=f"edit_title_{idx}")
+                        new_segment = st.text_input("片段描述", value=str(row.get("片段", "")), key=f"edit_segment_{idx}")
+                        new_duration = st.text_input("片段时长", value=str(row.get("片段时长", "")), key=f"edit_duration_{idx}")
+                        new_bg_audio = st.text_input("背景音", value=str(row.get("背景音", "")), key=f"edit_bg_audio_{idx}")
 
                     btn_regen, btn_update_sheet = st.columns(2)
                     btn_label = "🔄 换一个背景" if new_bg.strip().lower().startswith(("px:", "px：")) else "🔄 AI 重绘背景"

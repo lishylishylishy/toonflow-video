@@ -713,7 +713,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             last_x = area_right - card_w // 2
             step = (last_x - first_x) // max(1, count - 1) if count > 1 else 0
 
-            line_c = Image.new("RGBA", (w, h), COLOR_THEME_ACCENT)
+            line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
             draw_metal_line(ImageDraw.Draw(line_c), [(first_x, cy), (last_x, cy)], COLOR_TITLE_MAIN, width=max(3, int(h * 0.002)))
             lbuf = BytesIO()
             line_c.save(lbuf, format="PNG")
@@ -1603,27 +1603,49 @@ def render_full_video(
             with open(srt_path, "w", encoding="utf-8") as f:
                 f.write(build_srt_content(scenes))
 
+            ass_path = os.path.join(tmpdir, "captions.ass")
             font_path = find_chinese_font_path(FONT_FILE_BODY)
             fonts_dir = os.path.dirname(font_path) if font_path else "assets"
-            font_family = ""
+            font_family = "sans-serif"
             if font_path:
                 try:
                     font_family = ImageFont.truetype(font_path, size=20).getname()[0]
                 except Exception:
-                    font_family = ""
+                    pass
 
-            esc_srt = srt_path.replace("\\", "/").replace(":", "\\:")
-            esc_fdir = fonts_dir.replace("\\", "/").replace(":", "\\:")
-            font_size = int(h * CAPTION_RATIO_LANDSCAPE) if w >= h else int(h * CAPTION_RATIO_PORTRAIT)
+            font_size = max(12, int(h * CAPTION_RATIO_LANDSCAPE) if w >= h else int(h * CAPTION_RATIO_PORTRAIT))
             margin_v = int(h * CAPTION_MARGIN_V_RATIO)
-            font_clause = f"FontName={font_family}," if font_family else ""
-            style_str = (
-                f"{font_clause}FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-                f"BackColour=&H66000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin_v}"
+            outline_w = max(1.5, round(font_size / 14.0, 1))
+
+            # 先让 FFmpeg 把 SRT 时间轴转为基础 ASS，再注入真实画布分辨率 PlayResX/PlayResY
+            raw_ass_path = os.path.join(tmpdir, "raw_captions.ass")
+            run_ffmpeg(["ffmpeg", "-y", "-i", srt_path, raw_ass_path])
+            with open(raw_ass_path, "r", encoding="utf-8", errors="ignore") as f:
+                ass_events = [line for line in f.readlines() if line.startswith("Dialogue:")]
+
+            ass_header = (
+                "[Script Info]\n"
+                "ScriptType: v4.00+\n"
+                f"PlayResX: {w}\n"
+                f"PlayResY: {h}\n"
+                "ScaledBorderAndShadow: yes\n\n"
+                "[V4+ Styles]\n"
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                f"Style: Default,{font_family},{font_size},&H00FFFFFF,&H000000FF,&H00000000,&H66000000,"
+                f"0,0,0,0,100,100,0,0,1,{outline_w},1,2,20,20,{margin_v},1\n\n"
+                "[Events]\n"
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
             )
+            with open(ass_path, "w", encoding="utf-8") as f:
+                f.write(ass_header + "".join(ass_events))
+
+            esc_ass = ass_path.replace("\\", "/").replace(":", "\\:")
+            esc_fdir = fonts_dir.replace("\\", "/").replace(":", "\\:")
             run_ffmpeg([
                 "ffmpeg", "-y", "-i", current_mp4,
-                "-vf", f"subtitles='{esc_srt}':fontsdir='{esc_fdir}':force_style='{style_str}'",
+                "-vf", f"ass='{esc_ass}':fontsdir='{esc_fdir}'",
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
                 "-vsync", "0", "-movflags", "+faststart",
                 "-c:a", "copy", final_mp4,

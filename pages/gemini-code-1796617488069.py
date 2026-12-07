@@ -36,7 +36,7 @@ FONT_FILE_BODY = "heavyPOP.ttf"                 # 【正文字体】用于副标
 
 # 3. 画面配色自定义区（RGB 颜色值，按需直接修改数字即可）
 COLOR_TITLE_MAIN = (255, 255, 255)              # 主标题普通文字颜色（默认白）
-COLOR_TITLE_HIGHLIGHT = (255, 230, 0)          # 主标题 [方括号] 强调词颜色（默认黄）
+COLOR_TITLE_HIGHLIGHT = (255, 255, 0)          # 主标题 [方括号] 强调词颜色（默认黄）
 COLOR_SUBTITLE = (0, 0, 255)                # 顶部副标题颜色（默认蓝）
 COLOR_THEME_PRIMARY = (0, 0, 0)            # 图表/卡片默认主色调（默认黑）
 COLOR_THEME_ACCENT = (245, 166, 35)             # 图表/卡片默认强调色（默认琥珀橙）

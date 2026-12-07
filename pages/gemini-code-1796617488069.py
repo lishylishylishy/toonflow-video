@@ -807,7 +807,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 t_start = 0.6 + (i * (usable_span / count))
                 layers.append({"png": buf.getvalue(), "start": t_start, "dir": "up", "cue": "whoosh", "role": "chart"})
 
-elif chart_type in ("bar", "line") and chart_data:
+    elif chart_type in ("bar", "line") and chart_data:
         pairs = _parse_numeric_pairs(chart_data)
         if pairs:
             # 1. 统一向内收缩左右边界，让横线、折线、柱子整体一起变窄

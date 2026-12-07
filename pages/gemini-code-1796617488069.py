@@ -35,7 +35,7 @@ FONT_FILE_TITLE = "SUPERheavy.ttf"              # 【粗体】用于顶部主标
 FONT_FILE_BODY = "heavyPOP.ttf"                 # 【正文字体】用于副标题、卡片内容、时间轴及底部字幕
 
 # 3. 画面配色自定义区（RGB 颜色值，按需直接修改数字即可）
-COLOR_TITLE_MAIN = (255, 255, 255)              # 主标题普通文字颜色（默认纯白）
+COLOR_TITLE_MAIN = (56, 142, 245)              # 主标题普通文字颜色（默认纯白）
 COLOR_TITLE_HIGHLIGHT = (250, 204, 21)          # 主标题 [方括号] 强调词颜色（默认金黄）
 COLOR_SUBTITLE = (220, 230, 245)                # 顶部副标题颜色（默认浅银蓝）
 COLOR_THEME_PRIMARY = (56, 142, 245)            # 图表/卡片默认主色调（默认科技蓝）
@@ -817,7 +817,8 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
 
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], COLOR_SUBTITLE, width=max(2, int(h * 0.003)))
+            axis_pad = int(area_w * 0.10)  # 左右各缩进 10%，改短横线（调大数值更短）
+            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], COLOR_THEME_PRIMARY, width=max(2, int(h * 0.003)))
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")
             layers.append({"png": abuf.getvalue(), "start": 0.35, "dir": "right", "cue": None, "role": "chart"})

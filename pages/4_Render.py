@@ -69,7 +69,7 @@ CHAR_SAFE_AREA_RATIO = 0.0                     # 人物在场时，标题与图�
 # 7. 默认混音与运镜参数
 DEFAULT_VOICE_GAIN = 1.35                       # 人声配音音量增益倍数
 DEFAULT_SFX_VOLUME = 0.40                       # 环境音/动效默认音量（0.0 ~ 1.0）
-DEFAULT_BGM_VOLUME = 0.12                       # 全局背景音乐默认音量（0.0 ~ 0.5）
+DEFAULT_BGM_VOLUME = 0.50                       # 全局背景音乐默认音量（0.0 ~ 0.5）
 DEFAULT_KEN_BURNS = False                       # 是否默认开启背景图微幅推进
 NO_VOICE_MIN_DURATION_SEC = 3.0                 # 无配音分镜最短时长（秒）
 NO_VOICE_SECONDS_PER_CHAR = 0.28                # 无配音分镜：每个有效图表字符折算秒数
@@ -83,12 +83,12 @@ TITLE_SHADOW_OFFSET_Y = 3                # 阴影垂直偏移量（像素）
 TITLE_SHADOW_COLOR = (0, 0, 0)           # 阴影颜色（RGB）
 TITLE_SHADOW_ALPHA = 180                 # 阴影透明度 0-255（越大越不透明）
 TITLE_AUTO_WRAP = True                   # 标题超宽是否自动换行
-TITLE_MAX_WIDTH_RATIO = 0.75             # 普通模式标题最大宽度占画面比例
-BUBBLE_TITLE_MAX_WIDTH_RATIO = 0.7       # Bubble模式大标题最大宽度占画面比例
+TITLE_MAX_WIDTH_RATIO = 0.85             # 普通模式标题最大宽度占画面比例
+BUBBLE_TITLE_MAX_WIDTH_RATIO = 0.85       # Bubble模式大标题最大宽度占画面比例
 
 # 9. 图表人物避让配置
 CHART_AVOID_CHAR_ENABLE = True           # 有人物时图表是否自动避让
-CHART_AVOID_CHAR_RATIO = 0.28            # 人物侧图表避让的宽度比例（占画面总宽度）
+CHART_AVOID_CHAR_RATIO = 0.20            # 人物侧图表避让的宽度比例（占画面总宽度）
 
 # 10. 画框视频轨道配置（位于背景素材上方、左侧显示，播完停在最后一帧，保留音频）
 FRAME_VIDEO_WIDTH_RATIO = 0.36           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）

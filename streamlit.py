@@ -762,7 +762,7 @@ def _seq_token(seq: str) -> str:
     return quote(normalize_scene_seq(seq), safe="")
 def _scene_asset_names(seq: str) -> tuple[str, str, str]:
     token = _seq_token(seq)
-    return f"scene_{token}_bg.bin", f"scene_{token}_vid.mp4", f"scene_{token}_frame.mp4"
+    return f"scene_{token}_bg.bin", f"scene_{token}_vid.mp4", f"scene_{token}_frame_vid.mp4"
 def _scene_asset_path(name: str) -> str:
     return os.path.join(MEDIA_CACHE_DIR, name)
 def _drive_bridge_request(action: str, **payload) -> dict:
@@ -1347,8 +1347,8 @@ def _cleanup_orphan_scene_media(records: list[dict]):
     active = {normalize_scene_seq(row.get("序号", "")) for row in records if normalize_scene_seq(row.get("序号", ""))}
     file_map = _drive_list_cache_files(refresh=True) if MEDIA_CACHE_DRIVE_FOLDER_ID else {}
     meta = st.session_state.get("scene_cache_meta", {})
-    for name, item in list(file_map.items()):
-        match = re.match(r"^scene_(.+)_(bg\.bin|vid\.mp4|frame\.mp4)$", name)
+    for name in os.listdir(MEDIA_CACHE_DIR):
+        match = re.match(r"^scene_(.+)_(bg\.bin|vid\.mp4|frame_vid\.mp4)$", name)
         if not match:
             continue
         scene_seq = normalize_scene_seq(unquote(match.group(1)))

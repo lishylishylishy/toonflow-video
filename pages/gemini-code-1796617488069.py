@@ -807,26 +807,39 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                 t_start = 0.6 + (i * (usable_span / count))
                 layers.append({"png": buf.getvalue(), "start": t_start, "dir": "up", "cue": "whoosh", "role": "chart"})
 
-    elif chart_type in ("bar", "line") and chart_data:
+elif chart_type in ("bar", "line") and chart_data:
         pairs = _parse_numeric_pairs(chart_data)
         if pairs:
+            # 1. 统一向内收缩左右边界，让横线、折线、柱子整体一起变窄
+            axis_pad = int(area_w * 0.15)  # 左右各缩进 12%（调大则整体更窄）
+            plot_left = area_left + axis_pad
+            plot_right = area_right - axis_pad
+            plot_w = plot_right - plot_left
+
             area_top = int(h * 0.32)
             area_bottom = int(h * 0.75)
             area_h = area_bottom - area_top
             has_nums = any(p[1] is not None for p in pairs)
             max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
 
+            # 2. 画底部横线（使用 plot_left ~ plot_right）
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            axis_pad = int(area_w * 0.20)  # 左右各缩进 10%，改短横线（调大数值更短）
-            draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], COLOR_THEME_PRIMARY, width=max(2, int(h * 0.003)))
+            axis_color = (250, 204, 21)
+            draw_metal_line(
+                ImageDraw.Draw(axis_c),
+                [(plot_left, area_bottom), (plot_right, area_bottom)],
+                axis_color,
+                width=max(2, int(h * 0.003)),
+            )
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")
             layers.append({"png": abuf.getvalue(), "start": 0.35, "dir": "right", "cue": None, "role": "chart"})
 
             count = len(pairs)
             if chart_type == "line" and count >= 2:
-                step_x = (area_w - int(w * 0.12)) // max(1, count - 1)
-                start_x = area_left + int(w * 0.06)
+                # 3. 折线点改用 plot_w 和 plot_left 计算
+                step_x = (plot_w - int(w * 0.08)) // max(1, count - 1)
+                start_x = plot_left + int(w * 0.04)
                 pts = []
                 for i, (label, val, disp_v, raw_v) in enumerate(pairs):
                     px = start_x + i * step_x
@@ -851,12 +864,13 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     c.save(buf, format="PNG")
                     layers.append({"png": buf.getvalue(), "start": 0.65 + (i * (usable_span / count)), "dir": "up", "cue": "pop", "role": "chart"})
             else:
-                bar_w = min(int(w * 0.09), max(int(w * 0.04), int(area_w / (count * 1.8))))
-                gap = (area_w - bar_w * count) // (count + 1)
+                # 4. 柱状图改用 plot_w 和 plot_left 计算
+                bar_w = min(int(w * 0.09), max(int(w * 0.04), int(plot_w / (count * 1.8))))
+                gap = (plot_w - bar_w * count) // (count + 1)
                 for i, (label, val, disp_v, raw_v) in enumerate(pairs):
                     c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                     d = ImageDraw.Draw(c)
-                    bx = area_left + gap + i * (bar_w + gap)
+                    bx = plot_left + gap + i * (bar_w + gap)
                     ratio_h = (val / max_val) * 0.82 if (has_nums and val is not None) else 0.68
                     bh = max(int(h * 0.03), int(ratio_h * area_h))
                     by = area_bottom - bh

@@ -91,10 +91,10 @@ CHART_AVOID_CHAR_ENABLE = True           # 有人物时图表是否自动避让
 CHART_AVOID_CHAR_RATIO = 0.20            # 人物侧图表避让的宽度比例（占画面总宽度）
 
 # 10. 画框视频轨道配置（位于背景素材上方、左侧显示，播完停在最后一帧，保留音频）
-FRAME_VIDEO_WIDTH_RATIO = 0.55           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）
-FRAME_VIDEO_MAX_HEIGHT_RATIO = 0.70      # 画框最大高度占画面总高度比例
-FRAME_VIDEO_MARGIN_X_RATIO = 0.25        # 画框距离画面左边缘的水平边距比例
-FRAME_VIDEO_CENTER_Y_RATIO = 0.56        # 画框垂直中心位置（0.50 为正中，略偏下避开顶部标题）
+FRAME_VIDEO_WIDTH_RATIO = 0.75           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）
+FRAME_VIDEO_MAX_HEIGHT_RATIO = 0.86      # 画框最大高度占画面总高度比例
+FRAME_VIDEO_MARGIN_X_RATIO = 0.56        # 画框距离画面左边缘的水平边距比例
+FRAME_VIDEO_CENTER_Y_RATIO = 0.55        # 画框垂直中心位置（0.50 为正中，略偏下避开顶部标题）
 FRAME_VIDEO_AUDIO_GAIN = 1.0             # 画框视频自带音频的混音音量增益
 
 # ==============================================================================
@@ -983,11 +983,14 @@ def compose_scene_preview(
             fv_w = max(16, (int(fv_rgb.width * ratio) // 2) * 2)
             fv_h = max(16, (int(fv_rgb.height * ratio) // 2) * 2)
             fv_resized = fv_rgb.resize((fv_w, fv_h), resample=Image.Resampling.LANCZOS).convert("RGBA")
-            fv_x = int(w * FRAME_VIDEO_MARGIN_X_RATIO)
+            fv_cx = int(w * FRAME_VIDEO_CENTER_X_RATIO)
+            fv_x = max(8, min(w - fv_w - 8, fv_cx - fv_w // 2))
             fv_cy = int(h * FRAME_VIDEO_CENTER_Y_RATIO)
             fv_y = max(8, min(h - fv_h - 8, fv_cy - fv_h // 2))
             base.alpha_composite(fv_resized, dest=(fv_x, fv_y))
-
+            # 画框视频边框
+            ImageDraw.Draw(base).rectangle([fv_x, fv_y, fv_x + fv_w, fv_y + fv_h], outline=(*COLOR_SUBTITLE, 200), width=2)
+            
     # 3. 前景层（人物立绘 + 标题 + 副标题 + 卡片/柱状图/折线图/时间轴/气泡）
     fg_layers = build_animated_fg_layers(sc["row"], (w, h), duration=float(sc.get("duration", 4.0) or 4.0))
     chart_layer_count = sum(1 for l in fg_layers if l.get("role") in ("chart", "bar"))
@@ -1351,7 +1354,7 @@ def render_full_video(
                 vid_inputs.extend(["-fflags", "+genpts", "-i", frame_vid_path])
                 fv_max_w = max(32, (int(w * FRAME_VIDEO_WIDTH_RATIO) // 2) * 2)
                 fv_max_h = max(32, (int(h * FRAME_VIDEO_MAX_HEIGHT_RATIO) // 2) * 2)
-                fv_x = int(w * FRAME_VIDEO_MARGIN_X_RATIO)
+                fv_cx = int(w * FRAME_VIDEO_CENTER_X_RATIO)
                 fv_cy = int(h * FRAME_VIDEO_CENTER_Y_RATIO)
                 fv_end = frame_vid_start + dur
                 fv_pad = f"fv{v_in_idx}"
@@ -1365,7 +1368,7 @@ def render_full_video(
                     f"setpts=PTS-STARTPTS,format=rgba[{fv_pad}]"
                 )
                 vf_chains.append(
-                    f"[{prev_pad}][{fv_pad}]overlay=x='{fv_x}':y='max(16,min({h}-overlay_h-16,{fv_cy}-overlay_h/2))'[{next_pad}]"
+                    f"[{prev_pad}][{fv_pad}]overlay=x='max(16,min({w}-overlay_w-16,{fv_cx}-overlay_w/2))':y='max(16,min({h}-overlay_h-16,{fv_cy}-overlay_h/2))'[{next_pad}]"
                 )
                 prev_pad = next_pad
                 v_in_idx += 1

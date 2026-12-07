@@ -90,6 +90,13 @@ BUBBLE_TITLE_MAX_WIDTH_RATIO = 0.7       # Bubble模式大标题最大宽度占�
 CHART_AVOID_CHAR_ENABLE = True           # 有人物时图表是否自动避让
 CHART_AVOID_CHAR_RATIO = 0.28            # 人物侧图表避让的宽度比例（占画面总宽度）
 
+# 10. 画框视频轨道配置（位于背景素材上方、左侧显示，播完停在最后一帧，保留音频）
+FRAME_VIDEO_WIDTH_RATIO = 0.36           # 画框宽度占画面总宽度比例（高度按原视频比例自适应，最大不超过画面高 72%）
+FRAME_VIDEO_MAX_HEIGHT_RATIO = 0.72      # 画框最大高度占画面总高度比例
+FRAME_VIDEO_MARGIN_X_RATIO = 0.04        # 画框距离画面左边缘的水平边距比例
+FRAME_VIDEO_CENTER_Y_RATIO = 0.54        # 画框垂直中心位置（0.50 为正中，略偏下避开顶部标题）
+FRAME_VIDEO_AUDIO_GAIN = 1.0             # 画框视频自带音频的混音音量增益
+
 # ==============================================================================
 # 💾 【跨页面持久化缓存初始化】
 # ==============================================================================
@@ -101,6 +108,8 @@ def get_global_store() -> dict:
         "px_video_cache": {},
         "px_offset_map": {},
         "visual_cache": {},
+        "frame_video_cache": {},
+        "frame_video_mode_map": {},
         "scene_cache_meta": {},
         "audio_cache": {},
         "voice_cache": {},
@@ -160,8 +169,11 @@ def sync_sheet_and_retag_caches() -> list[dict]:
 
 _store = get_global_store()
 _store.setdefault("scene_cache_meta", {})  # 兼容旧版本 cache_resource 对象
+_store.setdefault("frame_video_cache", {})
+_store.setdefault("frame_video_mode_map", {})
 _CACHE_DICT_KEYS = (
-    "bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache", "scene_cache_meta",
+    "bg_raw_cache", "px_video_cache", "px_offset_map", "visual_cache",
+    "frame_video_cache", "frame_video_mode_map", "scene_cache_meta",
     "audio_cache", "voice_cache", "sfx_cache", "sfx_final_cache",
 )
 
@@ -792,7 +804,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     t_start = 0.6 + (i * (usable_span / count))
                     layers.append({"png": buf.getvalue(), "start": t_start, "role": "bar", "anchor_y": area_bottom, "cue": "pop"})
 
-    # 用户指定的图层顺序：背景底图（FFmpeg base）→ 人物 GIF/立绘 → 图表 → 标题文字。
+    # 用户指定的图层顺序：背景底图（FFmpeg base）→ 画框视频 → 人物 GIF/立绘 → 图表 → 标题文字。
     # 中文字幕在全片拼接后烧录，因此自然处于所有图层的最上方。
     def _layer_priority(layer):
         role = layer.get("role")
@@ -886,6 +898,25 @@ def run_ffmpeg(cmd: list[str]):
         raise RuntimeError(f"FFmpeg 渲染出错：\n{(proc.stderr or '')[-1600:]}")
 
 
+def _probe_video_audio_info(video_path: str) -> tuple[bool, float]:
+    """检测视频是否自带音轨及视频流真实时长（秒）。"""
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,duration", "-of", "json", video_path],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    if probe.returncode != 0:
+        return False, 0.0
+    try:
+        info = json.loads(probe.stdout or "{}")
+        streams = info.get("streams", [])
+        has_audio = any(s.get("codec_type") == "audio" for s in streams)
+        vid_stream = next((s for s in streams if s.get("codec_type") == "video"), {})
+        dur = float(vid_stream.get("duration") or info.get("format", {}).get("duration") or 0.0)
+        return has_audio, max(0.0, dur)
+    except Exception:
+        return False, 0.0
+
+
 def render_full_video(
     scenes: list[dict],
     size: tuple[int, int],
@@ -942,7 +973,17 @@ def render_full_video(
             # 1. 生成当前镜头的依次出场前景图层
             fg_layers = build_animated_fg_layers(sc["row"], (w, h), duration=dur)
 
-# 2. 准备本镜音轨（人声 + 表格背景音 + 卡片弹出卡点音效 + 实拍视频原声）
+            # 准备画框视频文件（若当前镜头启用画框视频）
+            frame_vid_bytes = sc.get("frame_video_bytes")
+            frame_vid_start = max(0.0, float(sc.get("frame_video_start", 0.0) or 0.0))
+            frame_vid_path = None
+            if isinstance(frame_vid_bytes, (bytes, bytearray)) and frame_vid_bytes:
+                fv_ext = _media_suffix(bytes(frame_vid_bytes), "video")
+                frame_vid_path = os.path.join(tmpdir, f"frame_vid_{i}{fv_ext}")
+                with open(frame_vid_path, "wb") as f:
+                    f.write(frame_vid_bytes)
+
+# 2. 准备本镜音轨（人声 + 表格背景音 + 卡片弹出卡点音效 + 实拍视频原声 + 画框视频原声）
             # 独立配音仍按单镜输出；合并配音不在单镜阶段切片，避免第一个镜头结束时
             # 把后续镜头的连续配音截掉。整组人声会在全片拼接后按组起点统一叠加。
             voice_source = sc.get("voice_source_bytes")
@@ -1014,6 +1055,21 @@ def render_full_video(
                     in_idx += 1
             # 👆 === 实拍视频部分结束 ===
 
+            # 👇检测画框视频是否自带音轨，有则按当前片段时间窗混入（不循环，播完自然静音） ===
+            if frame_vid_path and FRAME_VIDEO_AUDIO_GAIN > 0:
+                fv_has_audio, fv_total_dur = _probe_video_audio_info(frame_vid_path)
+                if fv_has_audio and (fv_total_dur <= 0 or frame_vid_start < fv_total_dur):
+                    audio_inputs.extend(["-fflags", "+genpts", "-i", frame_vid_path])
+                    fv_audio_end = frame_vid_start + dur
+                    filter_parts.append(
+                        f"[{in_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                        f"atrim=start={frame_vid_start:.6f}:end={fv_audio_end:.6f},"
+                        f"asetpts=N/SR/TB,volume={FRAME_VIDEO_AUDIO_GAIN}[fva{in_idx}]"
+                    )
+                    mix_labels.append(f"[fva{in_idx}]")
+                    in_idx += 1
+            # 👆 === 画框视频音频部分结束 ===
+
             filter_parts.append(
                 f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
             )
@@ -1026,7 +1082,7 @@ def render_full_video(
                 mixed_audio_path,
             ])
 
-# 3. 渲染底层干净背景 + 叠加 0.18s 果决弹出前景图层
+# 3. 渲染底层干净背景 + 画框视频层（背景上方 · 左侧） + 0.18s 果决弹出前景图层
             clip_out = os.path.join(tmpdir, f"clip_{i}.mp4")
             vid_inputs = []
             vf_chains = []
@@ -1087,6 +1143,32 @@ def render_full_video(
 
             prev_pad = "bg0"
             v_in_idx = 1
+
+            # 画框视频叠加在背景底图上方、靠左侧显示；不循环，播完后停留在最后一帧
+            if frame_vid_path:
+                vid_inputs.extend(["-fflags", "+genpts", "-i", frame_vid_path])
+                fv_max_w = max(32, (int(w * FRAME_VIDEO_WIDTH_RATIO) // 2) * 2)
+                fv_max_h = max(32, (int(h * FRAME_VIDEO_MAX_HEIGHT_RATIO) // 2) * 2)
+                fv_x = int(w * FRAME_VIDEO_MARGIN_X_RATIO)
+                fv_cy = int(h * FRAME_VIDEO_CENTER_Y_RATIO)
+                fv_end = frame_vid_start + dur
+                fv_pad = f"fv{v_in_idx}"
+                next_pad = f"bg_fv{v_in_idx}"
+                # 若原视频比 frame_vid_start 更短，trim 可能输出 0 帧，故先 tpad 克隆尾帧后再 trim，确保跨镜衔接永不空帧
+                vf_chains.append(
+                    f"[{v_in_idx}:v]fps={fps},"
+                    f"scale=w='min({fv_max_w},trunc(iw*min({fv_max_w}/iw,{fv_max_h}/ih)/2)*2)':"
+                    f"h='min({fv_max_h},trunc(ih*min({fv_max_w}/iw,{fv_max_h}/ih)/2)*2)':flags=lanczos,"
+                    f"setsar=1,tpad=stop_mode=clone:stop_duration={fv_end + 1.0:.3f},"
+                    f"trim=start={frame_vid_start:.6f}:end={fv_end:.6f},"
+                    f"setpts=PTS-STARTPTS,format=rgba[{fv_pad}]"
+                )
+                vf_chains.append(
+                    f"[{prev_pad}][{fv_pad}]overlay=x='{fv_x}':y='max(16,min({h}-overlay_h-16,{fv_cy}-overlay_h/2))'[{next_pad}]"
+                )
+                prev_pad = next_pad
+                v_in_idx += 1
+
             for l_idx, lyr in enumerate(fg_layers):
                 t0 = lyr["start"]
                 snap = max(0.20, CARD_ANIM_SPEED)
@@ -1245,1146 +1327,4 @@ def render_full_video(
         # 4. 无缝拼接全片分镜
         status_box.info("🔗 正在无缝拼接全片分镜、叠加全局背景音乐与烧录高清字幕...")
         concat_txt = os.path.join(tmpdir, "concat.txt")
-        with open(concat_txt, "w", encoding="utf-8") as f:
-            for cp in clip_paths:
-                f.write(f"file '{cp}'\n")
-
-        merged_mp4 = os.path.join(tmpdir, "merged.mp4")
-        total_dur = sum(float(s["duration"]) for s in scenes)
-        expected_total_frames = sum(int(s.get("frame_count") or max(1, round(float(s["duration"]) * fps))) for s in scenes)
-        # 所有 clip 在上一阶段已被编码为相同分辨率、30fps、H.264、AAC、像素格式和音频参数。
-        # 因此这里只做 concat demuxer stream copy：不再二次 setpts/fps/转码，避免整片视频尾部掉帧。
-        run_ffmpeg([
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
-            "-map", "0:v:0", "-map", "0:a:0",
-            "-c", "copy", "-movflags", "+faststart", merged_mp4,
-        ])
-
-        current_mp4 = merged_mp4
-
-        # 5. 将每条合并配音作为一个连续音频组，从该组第一个镜头的时间轴位置开始播放。
-        # 音频一直延续到整组镜头范围结束（或源 WAV 自然结束），不会在首镜时长处截断。
-        if merged_voice_groups:
-            voice_inputs = ["-i", current_mp4]
-            voice_filters = []
-            voice_labels = ["[0:a]"]
-            for group_no, group in enumerate(merged_voice_groups.values(), start=1):
-                voice_path = os.path.join(tmpdir, f"voice_group_{group_no}.audio")
-                with open(voice_path, "wb") as f:
-                    f.write(group["bytes"])
-                voice_inputs.extend(["-ss", f"{group['source_start']:.3f}", "-i", voice_path])
-                input_idx = group_no
-                delay_ms = max(0, int(round(group["start"] * 1000)))
-                group_span = max(0.01, float(group["end"] - group["start"]))
-                label = f"[mergedvoice{group_no}]"
-                voice_filters.append(
-                    f"[{input_idx}:a]aresample=44100,aformat=channel_layouts=stereo,"
-                    f"volume={DEFAULT_VOICE_GAIN},atrim=duration={group_span:.3f},"
-                    f"asetpts=PTS-STARTPTS,adelay={delay_ms}|{delay_ms}{label}"
-                )
-                voice_labels.append(label)
-            voice_filters.append(
-                f"{''.join(voice_labels)}amix=inputs={len(voice_labels)}:duration=first:"
-                f"dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
-            )
-            voice_mixed_mp4 = os.path.join(tmpdir, "with_merged_voice.mp4")
-            run_ffmpeg([
-                "ffmpeg", "-y", *voice_inputs,
-                "-filter_complex", ";".join(voice_filters),
-                "-map", "0:v", "-map", "[aout]",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                voice_mixed_mp4,
-            ])
-            current_mp4 = voice_mixed_mp4
-
-        # 6. 可选：混入全局背景音乐 BGM
-        if bgm_bytes and bgm_volume > 0:
-            bgm_path = os.path.join(tmpdir, "bgm.audio")
-            with open(bgm_path, "wb") as f:
-                f.write(bgm_bytes)
-            bgm_mp4 = os.path.join(tmpdir, "with_bgm.mp4")
-            fade_start = max(0.0, total_dur - 2.0)
-            run_ffmpeg([
-                "ffmpeg", "-y", "-i", current_mp4,
-                "-stream_loop", "-1", "-i", bgm_path,
-                "-filter_complex",
-                f"[1:a]aresample=44100,volume={bgm_volume},afade=t=out:st={fade_start:.2f}:d=2.0[bgm];"
-                f"[0:a][bgm]amix=inputs=2:duration=first:normalize=0[aout]",
-                "-map", "0:v", "-map", "[aout]",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                bgm_mp4,
-            ])
-            current_mp4 = bgm_mp4
-
-        # 7. 可选：烧录中文字幕（自动适配 1080p/720p 比例，高画质输出）
-        final_mp4 = os.path.join(tmpdir, "final_output.mp4")
-        if enable_subtitles:
-            srt_path = os.path.join(tmpdir, "captions.srt")
-            with open(srt_path, "w", encoding="utf-8") as f:
-                f.write(build_srt_content(scenes))
-
-            font_path = find_chinese_font_path(FONT_FILE_BODY)
-            fonts_dir = os.path.dirname(font_path) if font_path else "assets"
-            font_family = ""
-            if font_path:
-                try:
-                    font_family = ImageFont.truetype(font_path, size=20).getname()[0]
-                except Exception:
-                    font_family = ""
-
-            esc_srt = srt_path.replace("\\", "/").replace(":", "\\:")
-            esc_fdir = fonts_dir.replace("\\", "/").replace(":", "\\:")
-            font_size = int(h * CAPTION_RATIO_LANDSCAPE) if w >= h else int(h * CAPTION_RATIO_PORTRAIT)
-            margin_v = int(h * CAPTION_MARGIN_V_RATIO)
-            font_clause = f"FontName={font_family}," if font_family else ""
-            style_str = (
-                f"{font_clause}FontSize={font_size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-                f"BackColour=&H66000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin_v}"
-            )
-            # 2. 字幕烧录处（CRF 18 视觉无损 + 限制 2 线程）
-            run_ffmpeg([
-                "ffmpeg", "-y", "-i", current_mp4,
-                "-vf", f"subtitles='{esc_srt}':fontsdir='{esc_fdir}':force_style='{style_str}'",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
-                "-vsync", "0", "-movflags", "+faststart",
-                "-c:a", "copy", final_mp4,
-            ])
-        else:
-            final_mp4 = current_mp4
-
-        # 无论是否烧录字幕/混入全局 BGM，最终统一重封装 faststart，保证网页播放器能尽早读取 moov atom。
-        faststart_mp4 = os.path.join(tmpdir, "final_faststart.mp4")
-        run_ffmpeg([
-            "ffmpeg", "-y", "-i", current_mp4 if not enable_subtitles else final_mp4,
-            "-map", "0:v:0", "-map", "0:a?", "-c", "copy",
-            "-movflags", "+faststart",
-            faststart_mp4,
-        ])
-        if not os.path.isfile(faststart_mp4) or os.path.getsize(faststart_mp4) < 1024:
-            raise RuntimeError("最终 MP4 文件为空或过小，已停止覆盖旧成片。")
-        probe_final = subprocess.run(
-            ["ffprobe", "-v", "error", "-count_frames", "-show_entries",
-             "format=duration:stream=codec_type,codec_name,width,height,duration,nb_frames,nb_read_frames,avg_frame_rate",
-             "-of", "json", faststart_mp4],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-        )
-        if probe_final.returncode != 0:
-            raise RuntimeError(f"最终 MP4 校验失败：{probe_final.stderr[-1000:]}")
-        try:
-            probe_info = json.loads(probe_final.stdout or "{}")
-            final_duration = float(probe_info.get("format", {}).get("duration", 0) or 0)
-            video_stream = next((x for x in probe_info.get("streams", []) if x.get("codec_type") == "video"), None)
-            has_video_stream = video_stream is not None
-            raw_frames = str((video_stream or {}).get("nb_read_frames", (video_stream or {}).get("nb_frames", "0")) or "0").strip()
-            final_video_frames = int(raw_frames) if raw_frames.isdigit() else 0
-        except Exception:
-            final_duration, has_video_stream, final_video_frames = 0.0, False, 0
-        expected_duration = sum(float(s["duration"]) for s in scenes)
-        expected_total_frames = sum(int(s.get("frame_count") or max(1, round(float(s["duration"]) * fps))) for s in scenes)
-        if not has_video_stream or final_duration <= 0:
-            raise RuntimeError("最终 MP4 未检测到有效视频流或时长为 0，旧成片已保留。")
-        if final_video_frames <= 0:
-            raise RuntimeError("FFprobe 无法读取最终视频帧数，不能确认每个镜头都完整，旧成片已保留。")
-        if abs(final_video_frames - expected_total_frames) > 1:
-            actual_video_duration = final_video_frames / fps
-            raise RuntimeError(
-                f"最终视频帧数与逐镜计划不一致：目标 {expected_total_frames} 帧 "
-                f"（约 {expected_total_frames / fps:.2f}s），实际 {final_video_frames} 帧 "
-                f"（约 {actual_video_duration:.2f}s）；旧成片已保留。"
-            )
-        # MP4 音频 AAC 编码会有少量封装延迟；以视频帧数作为画面完整性的准据。
-        duration_tolerance = max(1.0, len(scenes) / fps + 0.2)
-        if abs(final_duration - expected_duration) > duration_tolerance:
-            raise RuntimeError(
-                f"最终文件容器时长异常：表格时间轴 {expected_duration:.2f}s，容器 {final_duration:.2f}s。"
-                "视频帧数已单独核对；为避免音画时间轴不一致，旧成片已保留。"
-            )
-
-        persist_dir = os.path.join(tempfile.gettempdir(), "toonflow_exports")
-        os.makedirs(persist_dir, exist_ok=True)
-        export_stamp = time.time_ns()
-        out_disk_path = os.path.join(persist_dir, f"final_video_{export_stamp}.mp4")
-        temp_export_path = out_disk_path + ".part"
-        import shutil
-        shutil.copyfile(faststart_mp4, temp_export_path)
-        if os.path.getsize(temp_export_path) != os.path.getsize(faststart_mp4):
-            raise RuntimeError("导出文件复制不完整，已保留旧成片。")
-        os.replace(temp_export_path, out_disk_path)
-
-        # 生成轻量网页预览，高清原片仅用于下载，避免浏览器预览额外占用大量内存。
-        preview_path = os.path.join(persist_dir, f"preview_{export_stamp}.mp4")
-        run_ffmpeg([
-            "ffmpeg", "-y", "-i", out_disk_path,
-            "-vf", f"scale={PREVIEW_MAX_SIDE}:{PREVIEW_MAX_SIDE}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-threads", "1",
-            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", preview_path,
-        ])
-        preview_ok = os.path.isfile(preview_path) and os.path.getsize(preview_path) >= 1024
-        if preview_ok:
-            preview_probe = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", preview_path],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            )
-            try:
-                preview_info = json.loads(preview_probe.stdout or "{}")
-                preview_ok = preview_probe.returncode == 0 and float(preview_info.get("format", {}).get("duration", 0) or 0) > 0
-                preview_ok = preview_ok and any(x.get("codec_type") == "video" for x in preview_info.get("streams", []))
-            except Exception:
-                preview_ok = False
-        if not preview_ok:
-            # 预览转码失败不影响已经校验成功的高清原片导出。
-            try:
-                os.remove(preview_path)
-            except OSError:
-                pass
-            preview_path = out_disk_path
-
-        progress_bar.progress(1.0)
-        st.session_state["_p4_last_render_duration"] = final_duration
-        st.session_state["_p4_last_render_preview"] = preview_path
-        return out_disk_path
-
-# ==============================================================================
-# 🧩 【素材适配、片段标记解析、逐镜时长和 Google Sheet 回填】
-# ============================================================================== 
-def _extract_binary(item, preferred_keys=()):
-    if isinstance(item, (bytes, bytearray)):
-        return bytes(item)
-    if isinstance(item, Image.Image):
-        buf = BytesIO()
-        item.save(buf, format="PNG")
-        return buf.getvalue()
-    if isinstance(item, dict):
-        keys = tuple(preferred_keys) + (
-            "bytes", "audio_bytes", "video_bytes", "image_bytes", "raw_bytes",
-            "preview_bytes", "data", "content", "image", "video", "gif",
-        )
-        for key in keys:
-            value = item.get(key)
-            if isinstance(value, (bytes, bytearray)) and value:
-                return bytes(value)
-            if isinstance(value, Image.Image):
-                buf = BytesIO()
-                value.save(buf, format="PNG")
-                return buf.getvalue()
-            if hasattr(value, "getvalue"):
-                try:
-                    data = value.getvalue()
-                    if isinstance(data, (bytes, bytearray)) and data:
-                        return bytes(data)
-                except Exception:
-                    pass
-            if isinstance(value, str) and os.path.isfile(value):
-                try:
-                    with open(value, "rb") as f:
-                        return f.read()
-                except OSError:
-                    pass
-    if isinstance(item, str) and os.path.isfile(item):
-        try:
-            with open(item, "rb") as f:
-                return f.read()
-        except OSError:
-            return None
-    return None
-
-def _detect_media_kind(data: bytes | None, forced_video=False) -> str:
-    if not data:
-        return "missing"
-    if forced_video:
-        return "video"
-    if data[:6] in (b"GIF87a", b"GIF89a"):
-        return "gif"
-    if len(data) > 12 and data[4:8] == b"ftyp":
-        return "video"
-    if data.startswith(b"\x1a\x45\xdf\xa3") or (data[:4] == b"RIFF" and b"AVI " in data[:16]):
-        return "video"
-    try:
-        with Image.open(BytesIO(data)) as im:
-            frame_count = getattr(im, "n_frames", 1)
-            fmt = (im.format or "").upper()
-            if frame_count > 1:
-                return "gif" if fmt == "GIF" else "animated_image"
-            return "image"
-    except Exception:
-        return "unknown"
-
-
-def _media_suffix(data: bytes, kind: str) -> str:
-    """根据文件头而不是猜测的缓存类型选择 FFmpeg 输入后缀。"""
-    if kind == "gif" or data[:6] in (b"GIF87a", b"GIF89a"):
-        return ".gif"
-    if data[:4] == b"RIFF" and b"WEBP" in data[:16]:
-        return ".webp"
-    if data.startswith(b"\x1a\x45\xdf\xa3"):
-        return ".webm"
-    if data[:4] == b"RIFF" and b"AVI " in data[:16]:
-        return ".avi"
-    if len(data) > 12 and data[4:8] == b"ftyp":
-        brand = data[8:12].lower()
-        return ".mov" if brand in (b"qt  ",) else ".mp4"
-    return ".mp4" if kind == "video" else ".bin"
-
-def _make_thumbnail(data: bytes | None, kind: str, max_side: int = 360):
-    if not data or kind in ("unknown", "missing", "dark_grid"):
-        return None
-    try:
-        if kind == "video":
-            suffix = _media_suffix(data, kind)
-            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
-                f.write(data)
-                src = f.name
-            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f:
-                dst = f.name
-            try:
-                proc = subprocess.run(
-                    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", "0.2", "-i", src,
-                     "-frames:v", "1", "-vf", f"scale={max_side}:{max_side}:force_original_aspect_ratio=decrease",
-                     "-q:v", "5", dst],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                )
-                if proc.returncode == 0 and os.path.getsize(dst) > 0:
-                    return Path(dst).read_bytes()
-                return None
-            finally:
-                for path in (src, dst):
-                    try:
-                        os.remove(path)
-                    except OSError:
-                        pass
-        with Image.open(BytesIO(data)) as im:
-            try:
-                im.seek(0)
-            except Exception:
-                pass
-            thumb = im.convert("RGB")
-            thumb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-            buf = BytesIO()
-            thumb.save(buf, format="JPEG", quality=72, optimize=True)
-            return buf.getvalue()
-    except Exception:
-        return None
-
-def _cache_item(cache, idx, seq=None):
-    return _index_cache_item(cache if isinstance(cache, dict) else {}, idx, seq)
-
-
-def _audio_duration_seconds(data: bytes | None) -> float:
-    if not data:
-        return 0.0
-    try:
-        if data[:4] == b"RIFF":
-            with wave.open(BytesIO(data), "rb") as wf:
-                return wf.getnframes() / float(wf.getframerate() or 24000)
-    except Exception:
-        pass
-    # MP3/M4A 等格式用 ffprobe 解码时长；写小临时文件，不把音频转成 PCM 留在内存。
-    try:
-        suffix = ".audio"
-        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
-            f.write(data)
-            temp_name = f.name
-        try:
-            p = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", temp_name],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-            )
-            return max(0.0, float((p.stdout or "0").strip())) if p.returncode == 0 else 0.0
-        finally:
-            try:
-                os.remove(temp_name)
-            except OSError:
-                pass
-    except Exception:
-        return 0.0
-
-
-def _seconds_value(value):
-    if isinstance(value, (int, float)):
-        return float(value)
-    value = str(value or "").strip().replace(",", ".")
-    if not value:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        pass
-    try:
-        parts = value.split(":")
-        if len(parts) == 3:
-            return int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])
-        if len(parts) == 2:
-            return int(parts[0]) * 60 + float(parts[1])
-    except Exception:
-        pass
-    return None
-
-
-def _marker_payload(audio_item):
-    if not isinstance(audio_item, dict):
-        return None
-    keys = (
-        "segments", "scene_segments", "segment_map", "segment_markers", "markers",
-        "scene_markers", "timestamps", "chapters", "clip_markers", "片段标记",
-    )
-    for source in (audio_item, audio_item.get("metadata")):
-        if isinstance(source, str):
-            try:
-                source = json.loads(source)
-            except Exception:
-                continue
-        if isinstance(source, dict):
-            for key in keys:
-                value = source.get(key)
-                if isinstance(value, str):
-                    try:
-                        value = json.loads(value)
-                    except Exception:
-                        continue
-                if value:
-                    return value
-    return None
-
-
-def _parse_merged_voice_segments(audio_item, records):
-    """只按明确的场景标记截取合并配音；没有标记就不猜切点。"""
-    payload = _marker_payload(audio_item)
-    if payload is None:
-        return {}
-    voice_rows = [(i, r) for i, r in enumerate(records) if str(r.get("配音文字", "")).strip()]
-    if isinstance(payload, dict):
-        segments = []
-        for key, value in payload.items():
-            if isinstance(value, dict):
-                entry = dict(value)
-                entry.setdefault("seq", key)
-                segments.append(entry)
-            elif isinstance(value, (list, tuple)) and len(value) >= 2:
-                segments.append({"seq": key, "start": value[0], "end": value[1]})
-    elif isinstance(payload, list):
-        segments = [dict(x) if isinstance(x, dict) else {"time": x} for x in payload]
-    else:
-        return {}
-
-    # 统一读取常见的毫秒标记字段。
-    def marker_start(item):
-        for key in ("start", "start_time", "start_sec", "begin", "time", "timestamp"):
-            value = _seconds_value(item.get(key))
-            if value is not None:
-                return value
-        for key in ("start_ms", "start_time_ms", "timestamp_ms", "time_ms"):
-            value = _seconds_value(item.get(key))
-            if value is not None:
-                return value / 1000.0
-        return None
-
-    # 形式：[{seq:1,time:0}, {seq:2,time:4.5}, ...]；最后一段延伸到源音频结束。
-    boundary_only = bool(segments) and all(
-        marker_start(x) is not None
-        and _seconds_value(x.get("end", x.get("end_time", x.get("duration")))) is None
-        for x in segments
-    )
-    if boundary_only:
-        segments = sorted(segments, key=lambda x: marker_start(x) or 0.0)
-        total_duration = _audio_duration_seconds(_extract_binary(audio_item, ("bytes", "audio_bytes", "data")))
-        converted = []
-        for pos, entry in enumerate(segments):
-            start_t = marker_start(entry)
-            if start_t is None:
-                continue
-            end_t = marker_start(segments[pos + 1]) if pos + 1 < len(segments) else total_duration
-            if end_t and end_t > start_t:
-                converted.append({**entry, "start": start_t, "end": end_t})
-        segments = converted
-
-    result = {}
-    for pos, seg in enumerate(segments):
-        start_t = marker_start(seg)
-        end_t = _seconds_value(seg.get("end", seg.get("end_time", seg.get("end_sec"))))
-        duration = _seconds_value(seg.get("duration", seg.get("dur", seg.get("length"))))
-        if start_t is None:
-            continue
-        if end_t is None and duration is not None:
-            end_t = start_t + duration
-        if end_t is None or end_t <= start_t:
-            continue
-
-        seq_value = seg.get("seq", seg.get("scene", seg.get("scene_seq", seg.get("scene_id", seg.get("shot", seg.get("镜头", seg.get("序号")))))))
-        idx_value = seg.get("idx", seg.get("index", seg.get("scene_index")))
-        if seq_value is not None:
-            target = str(seq_value).strip()
-            try:
-                number = float(target)
-                if number.is_integer():
-                    target = str(int(number))
-            except Exception:
-                pass
-            result[target] = {"start": start_t, "duration": end_t - start_t}
-        elif idx_value is not None:
-            try:
-                result[f"__idx_{int(idx_value)}"] = {"start": start_t, "duration": end_t - start_t}
-            except Exception:
-                pass
-        elif pos < len(voice_rows):
-            scene_idx, scene_row = voice_rows[pos]
-            target = _norm_seq_id(scene_row, scene_idx)
-            result[target] = {"start": start_t, "duration": end_t - start_t}
-    return result
-
-
-def _no_voice_duration(row):
-    chart_text = str(row.get("图表数据", "") or "")
-    visible = re.sub(r"[\s|｜,:，、;；=]+", "", chart_text)
-    return max(NO_VOICE_MIN_DURATION_SEC, len(visible) * NO_VOICE_SECONDS_PER_CHAR)
-
-def _get_page_caches():
-    """读取同一会话前三页缓存的快照；第四页只读，不回写或改动第一页缓存。"""
-    result = {}
-    for key in _CACHE_DICT_KEYS:
-        value = st.session_state.get(key)
-        if isinstance(value, dict):
-            # 复制顶层字典，第四页后续即使替换/清理自己的条目，也不会改动第一页字典。
-            result[key] = dict(value)
-        else:
-            fallback = _store.get(key, {})
-            result[key] = dict(fallback) if isinstance(fallback, dict) else {}
-    return result
-
-
-def _valid_audio(data):
-    return isinstance(data, (bytes, bytearray)) and len(data) > 256 and _audio_duration_seconds(bytes(data)) > 0.08
-
-
-def _scene_cache_index_by_seq(scene_cache_meta: dict, records: list[dict] | None = None) -> dict[str, int]:
-    """反向建立 seq -> cache_idx；同序号有多份历史元数据时优先匹配当前背景提示词，再选最近更新。"""
-    buckets: dict[str, list[tuple[int, dict]]] = {}
-    if not isinstance(scene_cache_meta, dict):
-        return {}
-    for raw_idx, meta in scene_cache_meta.items():
-        if not isinstance(meta, dict):
-            continue
-        seq = _normalize_seq_value(meta.get("seq", ""))
-        if not seq:
-            continue
-        try:
-            idx = int(raw_idx)
-        except (TypeError, ValueError):
-            continue
-        buckets.setdefault(seq, []).append((idx, meta))
-
-    out: dict[str, int] = {}
-    if records is None:
-        for seq, candidates in buckets.items():
-            out[seq] = max(candidates, key=lambda x: float(x[1].get("updated_at", 0) or 0))[0]
-        return out
-
-    for row_idx, row in enumerate(records):
-        seq = _norm_seq_id(row, row_idx)
-        candidates = buckets.get(seq, [])
-        if not candidates:
-            continue
-        wanted_prompt = str(row.get("背景提示词", "") or "").strip()
-        exact = [
-            item for item in candidates
-            if str(item[1].get("bg_prompt", "") or "").strip() == wanted_prompt
-        ]
-        pool = exact or candidates
-        # 若 Dubbing/其他页面重排过缓存，scene_cache_meta 也应同步重排；
-        # 这里再以提示词和更新时间作防御性选择，避免旧元数据把多个镜头指向同一缓存。
-        selected = max(pool, key=lambda x: float(x[1].get("updated_at", 0) or 0))
-        out[seq] = selected[0]
-    return out
-
-
-def _character_asset_info(row: dict):
-    """返回本镜人物素材路径与状态；与实际渲染函数使用相同的查找顺序。"""
-    spec = str(row.get("出场人物", "") or "").strip()
-    pos_raw = str(row.get("人物位置", "none") or "none").strip().lower()
-    pos = pos_raw.split(":", 1)[0].strip()
-    if not spec:
-        return None, "未设置出场人物", ""
-    if "-" not in spec:
-        return None, f"人物字段格式不正确：{spec}", pos
-    if pos not in ("left", "right"):
-        return None, f"已填写 {spec}，但人物位置为 {pos_raw or 'none'}，本镜不叠加", pos
-    name, expr = (x.strip() for x in spec.split("-", 1))
-    for ext in (".gif", ".png", ".webp"):
-        path = os.path.join(CHARACTER_DIR, name, expr + ext)
-        if os.path.isfile(path):
-            return path, f"✅ 人物（{ext[1:].upper()}）· {pos}", pos
-    return None, f"人物文件未找到：{name}/{expr}（GIF/PNG/WEBP）", pos
-
-
-def _chart_match_summary(chart_type: str, chart_data: str) -> str:
-    """只报告图表读取结果，不作是否允许渲染的判断。"""
-    ct = str(chart_type or "none").strip().lower()
-    data = str(chart_data or "").strip()
-    if ct in ("", "none"):
-        return "无图表"
-    if not data:
-        return f"{ct} · 表格数据为空"
-    if ct in ("timeline", "card"):
-        count = sum(1 for x in re.split(r"[|｜]", data) if re.search(r"[:：]", x))
-        return f"{ct} · 读取 {count} 项"
-    if ct in ("line", "bar"):
-        count = sum(1 for x in re.split(r"[,，、;；|｜]", data) if "=" in x and re.search(r"[-+]?\d*\.?\d+", x.split("=", 1)[1]))
-        return f"{ct} · 读取 {count} 个数据点"
-    if ct == "bubble":
-        return "bubble · 读取 1 条气泡文字"
-    return f"{ct} · 已读取原始数据"
-
-
-def _build_ready_scenes(records, caches):
-    bg_raw_cache = caches.get("bg_raw_cache", {})
-    px_video_cache = caches.get("px_video_cache", {})
-    scene_cache_meta = caches.get("scene_cache_meta", {})
-    voice_cache = caches.get("voice_cache", {})
-    sfx_cache = caches.get("sfx_cache", {})
-    sfx_final_cache = caches.get("sfx_final_cache", {})
-    audio_cache = caches.get("audio_cache", {})
-
-    seq_to_cache_idx = _scene_cache_index_by_seq(scene_cache_meta, records)
-
-    # 环境音按本镜缓存索引优先，提示词仅作兼容兜底。
-    sfx_by_prompt = {}
-    for source in (sfx_cache, sfx_final_cache):
-        for value in (source or {}).values():
-            data = _extract_binary(value, ("bytes", "audio_bytes", "data"))
-            if _valid_audio(data) and isinstance(value, dict):
-                prompt = str(value.get("prompt", "") or "").strip()
-                if prompt:
-                    sfx_by_prompt[prompt] = bytes(data)
-                    clean = re.sub(r"^\[.*?\]\s*", "", prompt).strip()
-                    if clean:
-                        sfx_by_prompt[clean] = bytes(data)
-
-    # 合并配音：只按 segments[].seq 寻址。audio_cache 的 group_idx 绝不是镜头序号。
-    merged_audio_by_seq = {}
-    parsed_audio_items = set()
-    for possible_cache in (audio_cache, voice_cache):
-        if not isinstance(possible_cache, dict):
-            continue
-        for _group_key, candidate_item in possible_cache.items():
-            if id(candidate_item) in parsed_audio_items:
-                continue
-            parsed_audio_items.add(id(candidate_item))
-            if _marker_payload(candidate_item) is None:
-                continue
-            candidate_bytes = _extract_binary(candidate_item, ("bytes", "audio_bytes", "data"))
-            if not candidate_bytes:
-                continue
-            candidate_segments = _parse_merged_voice_segments(candidate_item, records)
-            for segment_key, segment_value in candidate_segments.items():
-                target_seq = str(segment_key).strip()
-                if target_seq.startswith("__idx_"):
-                    try:
-                        target_idx = int(target_seq.rsplit("_", 1)[1])
-                        if 0 <= target_idx < len(records):
-                            target_seq = _norm_seq_id(records[target_idx], target_idx)
-                    except (TypeError, ValueError):
-                        continue
-                # 两组音频不应重复声明同一个镜头；首次匹配优先，避免旧缓存覆盖新缓存。
-                group_name = str(candidate_item.get("filename", "") or _group_key)
-                group_id = group_name + ":" + hashlib.sha256(candidate_bytes).hexdigest()[:16]
-                merged_audio_by_seq.setdefault(target_seq, {
-                    "bytes": candidate_bytes,
-                    "group_id": group_id,
-                    "start": float(segment_value["start"]),
-                    "duration": float(segment_value["duration"]),
-                    "group_total": len(candidate_segments),  # 记录本组总片段数
-                })
-
-    ready_scenes = []
-    last_bg = None
-    timeline_cursor = 0.0
-   
-    last_video_source_key = None  # 记录连续视频的来源和已播放时长
-    last_video_elapsed = 0.0      # 记录连续视频的来源和已播放时长
-
-    for idx, row in enumerate(records):
-        seq = _norm_seq_id(row, idx)
-        bg_prompt = str(row.get("背景提示词", "") or "").strip()
-        chart_type = str(row.get("图表类型", "none") or "none").strip().lower()
-        chart_data = str(row.get("图表数据", "") or "").strip()
-
-        # 只按第一页写入的序号元数据定位素材；未命中时不再用表格行号猜测，避免串镜。
-        cache_idx = seq_to_cache_idx.get(seq)
-        cache_meta = (
-            scene_cache_meta.get(cache_idx, scene_cache_meta.get(str(cache_idx), {}))
-            if cache_idx is not None and isinstance(scene_cache_meta, dict) else {}
-        )
-        meta_prompt = str(cache_meta.get("bg_prompt", "") or "").strip() if isinstance(cache_meta, dict) else ""
-        cache_source = str(cache_meta.get("source", "") or "") if isinstance(cache_meta, dict) else ""
-        # 用户明确上传的素材，在上传时记录的背景提示词未改变时，优先于 AI/PX/dark_grid/继承规则。
-        # 这样上传图片/视频确实替换本镜头底图；若用户后来改了背景提示词，则以新提示词为准。
-        manual_upload_active = cache_source in ("uploaded_image", "uploaded_video") and meta_prompt == bg_prompt
-        prompt_mismatch = bool(meta_prompt != bg_prompt) if isinstance(cache_meta, dict) and cache_meta else False
-        if manual_upload_active:
-            prompt_mismatch = False
-        if seq in seq_to_cache_idx:
-            cache_mapping_status = "序号锚点匹配；提示词一致" if not prompt_mismatch else "序号锚点命中；提示词与缓存记录不一致"
-        else:
-            cache_mapping_status = "未找到对应序号的素材缓存；不使用行号兜底"
-
-        own_px_item = _cache_item(px_video_cache, cache_idx, seq)
-        own_raw_item = _cache_item(bg_raw_cache, cache_idx, seq)
-        own_px = _extract_binary(own_px_item, ("video_bytes", "bytes", "data"))
-        own_raw = _extract_binary(own_raw_item, ("image_bytes", "raw_bytes", "bytes", "data"))
-
-        # 背景规则：本镜手动上传（且上传时提示词未变）优先；否则 dark_grid 重置、空提示词继承、其他提示词读取本镜素材。
-        if manual_upload_active:
-            if own_px and _detect_media_kind(own_px) == "video":
-                media_bytes, media_kind = own_px, "video"
-            elif own_raw:
-                media_kind = _detect_media_kind(own_raw)
-                media_bytes = own_raw if media_kind in ("image", "gif", "animated_image", "video") else None
-            else:
-                media_bytes, media_kind = None, "missing"
-            if media_bytes:
-                current_bg = {
-                    "bytes": media_bytes,
-                    "kind": media_kind,
-                    "origin": seq,
-                    "source": "第 1 页手动上传素材（覆盖本镜背景）",
-                    "preview": _make_thumbnail(media_bytes, media_kind),
-                    "fingerprint": hashlib.sha256(media_bytes).hexdigest()[:12],
-                }
-                last_bg = current_bg
-            else:
-                current_bg = {"bytes": None, "kind": "dark_grid", "origin": seq, "source": "手动上传记录存在，但素材缓存缺失（暗色网格占位）", "preview": None, "fingerprint": "missing"}
-                last_bg = current_bg
-        elif bg_prompt.lower() == "dark_grid":
-            current_bg = {"bytes": None, "kind": "dark_grid", "origin": seq, "source": "✅ dark_grid", "preview": None, "fingerprint": "dark_grid"}
-            last_bg = current_bg
-        elif bg_prompt == "":
-            current_bg = dict(last_bg) if last_bg else {"bytes": None, "kind": "dark_grid", "origin": None, "source": "无上一镜底图，使用暗色网格", "preview": None, "fingerprint": "dark_grid"}
-            current_bg["source"] = f"✅ 前序镜头 {current_bg['origin']}" if current_bg.get("origin") else current_bg["source"]
-        else:
-            is_px_prompt = bool(re.match(r"^px\s*[:：]", bg_prompt, flags=re.IGNORECASE))
-            media_bytes, media_kind, media_source = None, "missing", "没有找到本镜素材"
-
-            # 首先检查视频缓存：它可能是 PX 检索视频、上传视频或静态图的微动视频。
-            if own_px:
-                detected_kind = _detect_media_kind(own_px)
-                if detected_kind == "video":
-                    media_bytes, media_kind, media_source = own_px, "video", "✅ px_video"
-
-            # px: 明确指定必须使用视频，不允许回退到抽取的首帧 JPG。
-            if media_bytes is None and not is_px_prompt and own_raw:
-                detected_kind = _detect_media_kind(own_raw)
-                if detected_kind in ("image", "gif", "animated_image", "video"):
-                    media_bytes, media_kind, media_source = own_raw, detected_kind, "✅ 自定义/AI 素材"
-
-            if media_bytes:
-                fingerprint = hashlib.sha256(media_bytes).hexdigest()[:12]
-                current_bg = {
-                    "bytes": media_bytes,
-                    "kind": media_kind,
-                    "origin": seq,
-                    "source": media_source,
-                    "preview": _make_thumbnail(media_bytes, media_kind),
-                    "fingerprint": fingerprint,
-                }
-                last_bg = current_bg
-            else:
-                # 不拿上一镜图片代替；显示缺素材占位，但仍允许用户决定是否生成。
-                why = "PX 视频未匹配到" if is_px_prompt else "未匹配"
-                current_bg = {"bytes": None, "kind": "dark_grid", "origin": seq, "source": why + "（以暗色网格占位）", "preview": None, "fingerprint": "missing"}
-                last_bg = current_bg
-
-        # 独立配音优先；合并配音按 seq 标记切片。空配音文字始终强制静音，不读取残留缓存。
-        voice_text = str(row.get("配音文字", "") or "").strip()
-        voice_item = _cache_item(voice_cache, cache_idx, seq) if voice_text else None
-        voice_data = None
-        voice_duration = 0.0
-        voice_source_bytes = None
-        voice_source_id = None
-        voice_start = 0.0
-        voice_status = "未填写配音文字 · 静音轨" if not voice_text else "未匹配到音频 · 静音轨"
-
-        # 当前 Dubbing 组标记优先，避免上一轮逐镜模式留下的 voice_cache 覆盖新合并音频。
-        segment = merged_audio_by_seq.get(seq) if voice_text else None
-        if segment:
-            voice_source_bytes = segment["bytes"]
-            voice_source_id = segment.get("group_id")
-            voice_start = float(segment["start"])
-            voice_duration = float(segment["duration"])
-            # 本组>1个片段才是真合并；单片段本质就是独立配音
-            if segment.get("group_total", 1) > 1:
-                voice_status = "✅ 合并配音"
-            else:
-                voice_status = "✅ 独立配音"
-        elif voice_text:
-
-            voice_data = _extract_binary(voice_item, ("audio_bytes", "bytes", "data"))
-            if voice_data:
-                voice_duration = float(voice_item.get("duration", 0) or 0) if isinstance(voice_item, dict) else 0.0
-                if voice_duration <= 0:
-                    voice_duration = _audio_duration_seconds(voice_data)
-                if voice_duration > 0:
-                    voice_status = "✅ 独立配音"
-                else:
-                    voice_data = None
-
-        if voice_data or voice_source_bytes:
-            if voice_duration <= 0:
-                voice_duration = _audio_duration_seconds(voice_data)
-            if voice_duration <= 0:
-                voice_data = None
-                voice_source_bytes = None
-                voice_status = "音频缓存存在但无法读取 · 静音轨"
-
-        # 所有镜头统一、严格采用 Google 表格【片段时长】。
-        # 该字段由 Dubbing 回填并由用户人工检查/调整；Render 不再按 WAV 时长、文字长度或图表字数重新计算。
-        # 独立配音：音频在输出时按本镜 duration 截断或补静音。
-        # 合并配音：segments 标记只负责从源 WAV 定位本句，不决定画面镜头长度。
-        sheet_duration = _seconds_value(row.get("片段时长", ""))
-        if sheet_duration is None or not math.isfinite(float(sheet_duration)) or float(sheet_duration) <= 0:
-            raise ValueError(
-                f"Google 表格镜头 {seq} 的【片段时长】为空或不是正数；"
-                "请在 Google 表格中填写并检查片段时长后再生成。Render 不会自动估算或改写该数值。"
-            )
-        duration = float(sheet_duration)
-        if not voice_data and not voice_source_bytes:
-            voice_data = create_silent_wav(duration)
-
-        # 环境音：空白/none 正常留空；有提示词时先按当前 0-based 镜头索引读取，再按提示词兜底。
-        sfx_prompt = str(row.get("背景音", "") or "").strip()
-        sfx_data = None
-        if not sfx_prompt or sfx_prompt.lower() == "none":
-            sfx_status = "未设置环境音"
-        else:
-            sfx_item = _cache_item(sfx_final_cache, cache_idx, seq) or _cache_item(sfx_cache, cache_idx, seq)
-            sfx_data = _extract_binary(sfx_item, ("audio_bytes", "bytes", "data"))
-            if sfx_data and not _valid_audio(sfx_data):
-                sfx_data = None
-            item_prompt = str(sfx_item.get("prompt", "") or "").strip() if isinstance(sfx_item, dict) else ""
-            cleaned_prompt = re.sub(r"^\[.*?\]\s*", "", item_prompt).strip()
-            if sfx_data and (not item_prompt or not cleaned_prompt or cleaned_prompt == sfx_prompt or sfx_prompt in item_prompt):
-                sfx_status = "✅ 背景音"
-            else:
-                sfx_data = sfx_by_prompt.get(sfx_prompt)
-                if sfx_data and _valid_audio(sfx_data):
-                    sfx_status = "按背景音文字匹配"
-                else:
-                    sfx_data = None
-                    sfx_status = "本镜环境音未匹配"
-
-        bg_motion_bytes = current_bg["bytes"] if current_bg["kind"] in ("video", "gif", "animated_image") else None
-        raw_bg_bytes = current_bg["bytes"] if current_bg["kind"] == "image" else None
-
-# ============================================================
-# 连续视频播放：计算当前片段在原始视频中的起播时间
-# ============================================================
-        bg_video_start = 0.0
-
-        if current_bg["kind"] == "video" and bg_motion_bytes:
-            video_source_key = current_bg.get("fingerprint") or hashlib.sha256(bg_motion_bytes).hexdigest()[:12]
-
-            if video_source_key == last_video_source_key:
-# 同一个视频连续使用：从上一片段结束的位置继续
-                bg_video_start = last_video_elapsed
-            else:
-# 新视频：从0秒开始
-                bg_video_start = 0.0
-                last_video_elapsed = 0.0
-
-# 累计当前片段的播放时长
-            last_video_elapsed = bg_video_start + duration
-            last_video_source_key = video_source_key
-
-        else:
-# 遇到图片、GIF、暗色网格等，结束上一段视频连续播放
-            last_video_source_key = None
-            last_video_elapsed = 0.0
-
-        character_path, character_status, character_position = _character_asset_info(row)
-
-        # 将每个表格时长映射到全片连续 30fps 帧边界。
-        # 通过累计时间取整，避免逐镜单独取整造成全片帧数逐镜累积漂移。
-        timeline_start = timeline_cursor
-        timeline_end = timeline_cursor + duration
-        frame_start = round(timeline_start * RENDER_FPS)
-        frame_end = round(timeline_end * RENDER_FPS)
-        frame_count = max(1, frame_end - frame_start)
-        aligned_start = frame_start / RENDER_FPS
-        aligned_end = frame_end / RENDER_FPS
-        render_row = dict(row)
-        render_row["__render_character_path"] = character_path
-
-        ready_scenes.append({
-            "idx": idx,
-            "seq": seq,
-            "cache_idx": cache_idx,
-            "cache_mapping_status": cache_mapping_status,
-            "cache_prompt_mismatch": prompt_mismatch,
-            "cache_meta_prompt": meta_prompt,
-            "row": render_row,
-            "duration": duration,
-            "frame_start": frame_start,
-            "frame_end": frame_end,
-            "frame_count": frame_count,
-            "timeline_start": aligned_start,
-            "timeline_end": aligned_end,
-            "raw_bg_bytes": raw_bg_bytes,
-            "bg_motion_bytes": bg_motion_bytes,
-            "px_video_bytes": bg_motion_bytes if current_bg["kind"] == "video" else None,
-            "bg_media_kind": "gif" if current_bg["kind"] in ("gif", "animated_image") else current_bg["kind"],
-            "bg_video_start": bg_video_start,
-            "bg_preview_bytes": current_bg.get("preview"),
-            "bg_source_desc": current_bg["source"],
-            "bg_origin_seq": current_bg.get("origin"),
-            "bg_fingerprint": current_bg.get("fingerprint", ""),
-            "character_path": character_path,
-            "character_status": character_status,
-            "character_position": character_position,
-            "chart_status": _chart_match_summary(chart_type, chart_data),
-            "voice_bytes": voice_data,
-            "voice_source_bytes": voice_source_bytes,
-            "voice_source_id": voice_source_id,
-            "voice_start": voice_start,
-            "voice_source_duration": voice_duration if voice_source_bytes else 0.0,
-            "sfx_bytes": sfx_data,
-            "sfx_status": sfx_status,
-            "voice_status": voice_status,
-            "voice_text": voice_text,
-        })
-        timeline_cursor += duration
-
-    return {"scenes": ready_scenes, "total_duration": timeline_cursor}
-
-# 🖥️ 【Render 页面：抓取匹配 → 检查结果 → 生成成片】
-# ============================================================================== 
-col_title, col_refresh = st.columns([3.5, 1.25])
-with col_title:
-    st.title("🎞️ 全自动视频合成中心（成片渲染）")
-    st.caption("抓取第 1～3 页已生成素材，按 Google 表格镜头序号匹配；确认后再合成高清 MP4。")
-with col_refresh:
-    st.write("")
-    refresh_clicked = st.button(
-        "🔄 抓取并匹配最新素材",
-        type="secondary",
-        use_container_width=True,
-        help="重新读取 Google 表格及第 1～3 页当前缓存；不会重新生成素材，也不会删除现有成片。",
-    )
-
-# 刷新按钮只在用户点击时重新抓表、重新匹配；普通 Streamlit rerun 不再重算缓存映射。
-# 逐镜卡片展示的就是本次 render_plan，点击生成时直接消费同一个对象，不再二次抓取/二次选素材。
-PLAN_VERSION = 5
-plan_ready = (
-    st.session_state.get("_p4_render_plan_version") == PLAN_VERSION
-    and isinstance(st.session_state.get("_p4_render_plan"), list)
-    and bool(st.session_state.get("_p4_render_plan"))
-)
-
-if refresh_clicked or not plan_ready:
-    try:
-        with st.spinner("正在抓取最新 Google 表格，并按镜头序号读取第 1～3 页已生成素材……"):
-            if refresh_clicked:
-                records = sync_sheet_and_retag_caches()
-            else:
-                records = st.session_state.get("script_data") or _store.get("script_data") or []
-            if not records:
-                raise RuntimeError("当前没有可用分镜数据，请先点击刷新按钮。")
-            caches = _get_page_caches()
-            newly_built = _build_ready_scenes(records, caches)
-            ready_scenes = newly_built["scenes"]
-            st.session_state["_p4_render_plan"] = ready_scenes
-            st.session_state["_p4_render_plan_version"] = PLAN_VERSION
-            st.session_state["_p4_render_plan_total_duration"] = newly_built["total_duration"]
-            st.session_state["_p4_render_plan_records"] = [dict(x) for x in records]
-            st.session_state["_p4_render_plan_built_at"] = time.time()
-            gc.collect()
-    except Exception as e:
-        st.error(f"抓取或匹配失败：{e}。已有匹配方案和旧成片均保留。")
-        ready_scenes = st.session_state.get("_p4_render_plan", [])
-        if not ready_scenes:
-            st.stop()
-else:
-    ready_scenes = st.session_state["_p4_render_plan"]
-
-records = st.session_state.get("_p4_render_plan_records") or st.session_state.get("script_data") or _store.get("script_data") or []
-match_result = {
-    "scenes": ready_scenes,
-    "total_duration": float(st.session_state.get("_p4_render_plan_total_duration", sum(float(x["duration"]) for x in ready_scenes))),
-}
-
-# 页面顶部只保留总分镜数和成片时长。
-metric_cols = st.columns(2)
-metric_cols[0].metric("总分镜数", f"{len(ready_scenes)} 镜")
-metric_cols[1].metric("成片时长", f"{match_result['total_duration']:.2f} 秒")
-st.caption("当前逐镜匹配清单就是本次渲染清单；未点击刷新前，预览与生成始终使用同一份素材和镜头序号。")
-
-st.markdown("### 2. 逐镜素材匹配结果")
-st.caption("实际图层顺序：背景底图 → 出场人物 GIF/立绘 → 图表 → 标题文字 → 全片字幕。")
-for scene in ready_scenes:
-    row = scene["row"]
-    with st.container(border=True):
-        c_seq, c_bg, c_info, c_layers, c_audio = st.columns([0.68, 1.1, 2.4, 1.9, 2.2])
-        with c_seq:
-            st.markdown(f"**镜头 {scene['seq']}**")
-            st.caption(f"{scene['duration']:.2f}s")
-            st.caption(f"全片 {scene['timeline_start']:.2f}–{scene['timeline_end']:.2f}s · {scene.get('frame_count', 0)}帧")
-        with c_bg:
-            if scene.get("bg_preview_bytes"):
-                st.image(scene["bg_preview_bytes"], use_container_width=True)
-            elif scene.get("bg_media_kind") == "video":
-                st.markdown("🎬 **动态视频**")
-            elif scene.get("bg_media_kind") == "gif":
-                st.markdown("🌀 **动态图片**")
-            else:
-                st.markdown("⬛ **暗色网格**")
-        with c_info:
-            st.markdown(f"**背景：** {scene['bg_source_desc']}")
-            prompt = str(row.get("背景提示词", "") or "").strip()
-            st.caption(prompt[:100] if prompt else "背景提示词留空：继承上一镜")
-            st.caption(f"缓存锚点：表格序号 {scene['seq']} ← cache[{scene['cache_idx']}] · {scene['cache_mapping_status']}")
-            if scene.get("bg_fingerprint"):
-                st.caption(f"底图指纹：`{scene['bg_fingerprint']}` · 来源镜头 {scene.get('bg_origin_seq') or '—'}")
-            if scene.get("cache_prompt_mismatch"):
-                st.warning(f"缓存生成提示词与当前表格不同：{scene['cache_meta_prompt'][:70]}")
-        with c_layers:
-            st.markdown(f"**人物：** {scene['character_status']}")
-            if scene.get("character_path"):
-                # 直接展示将交给 FFmpeg 的角色资源，方便在导出前核对人物是否对镜。
-                st.image(scene["character_path"], width=45)
-                st.caption(os.path.relpath(scene["character_path"], os.getcwd()))
-            st.markdown(f"**图表：** {scene['chart_status']}")
-            chart_data = str(row.get("图表数据", "") or "").strip()
-            if chart_data:
-                st.caption(chart_data[:95])
-        with c_audio:
-            st.markdown(f"**配音：** {scene['voice_status']}")
-            voice_text_preview = str(row.get("配音文字", "") or "").strip()
-            if voice_text_preview:
-                st.caption(voice_text_preview[:85])
-            st.markdown(f"**环境音：** {scene['sfx_status']}")
-            sound_prompt = str(row.get("背景音", "") or "").strip()
-            if sound_prompt:
-                st.caption(sound_prompt[:70])
-
-
-st.markdown("---")
-st.markdown("### 3. 后期包装与混音参数")
-RES_OPTIONS = {
-    "16:9 横屏快速 (1280x720)": (1280, 720),
-    "16:9 横屏高清 (1920x1080)": (1920, 1080),
-    "9:16 竖屏快速 (720x1280)": (720, 1280),
-    "9:16 竖屏高清 (1080x1920)": (1080, 1920),
-}
-c_set1, c_set2, c_set3 = st.columns(3)
-with c_set1:
-    res_choice = st.selectbox("输出分辨率比例（推荐 1080p 发布）", list(RES_OPTIONS.keys()))
-    out_size = RES_OPTIONS[res_choice]
-    enable_kb = st.checkbox("启用背景图微幅景深推进", value=DEFAULT_KEN_BURNS)
-with c_set2:
-    enable_sub = st.checkbox("自动切分并烧录中文字幕", value=True)
-    sfx_vol = st.slider("环境音/动效音量", min_value=0.0, max_value=1.0, value=DEFAULT_SFX_VOLUME, step=0.05)
-with c_set3:
-    bgm_file = st.file_uploader("可选：全局 BGM（MP3/WAV）", type=["mp3", "wav", "m4a"])
-    bgm_vol = st.slider("视频原声 / BGM 音量", min_value=0.0, max_value=0.5, value=DEFAULT_BGM_VOLUME, step=0.02)
-
-if st.button("🚀 生成并替换最终 MP4", type="primary", use_container_width=True):
-    progress = st.progress(0.0)
-    status = st.empty()
-    try:
-        gc.collect()
-        bgm_bytes = bgm_file.getvalue() if bgm_file else None
-        new_mp4 = render_full_video(
-            scenes=ready_scenes,
-            size=out_size,
-            enable_ken_burns=enable_kb,
-            enable_subtitles=enable_sub,
-            sfx_volume=sfx_vol,
-            bgm_bytes=bgm_bytes,
-            bgm_volume=bgm_vol,
-            progress_bar=progress,
-            status_box=status,
-        )
-        if not os.path.isfile(new_mp4) or os.path.getsize(new_mp4) < 1024:
-            raise RuntimeError("新成片不存在或文件大小异常；旧成片未删除。")
-
-        preview_path = st.session_state.get("_p4_last_render_preview") or new_mp4
-        _store["final_rendered_mp4"] = new_mp4
-        _store["final_rendered_preview"] = preview_path
-        st.session_state["final_rendered_mp4"] = new_mp4
-        st.session_state["final_rendered_preview"] = preview_path
-
-        export_dir = os.path.dirname(new_mp4)
-        for fname in os.listdir(export_dir):
-            fpath = os.path.join(export_dir, fname)
-            if fname.startswith("final_video_") and fname.endswith(".mp4") and os.path.abspath(fpath) != os.path.abspath(new_mp4):
-                try:
-                    os.remove(fpath)
-                except OSError:
-                    pass
-            elif fname.startswith("preview_") and fname.endswith(".mp4") and os.path.abspath(fpath) != os.path.abspath(preview_path):
-                try:
-                    os.remove(fpath)
-                except OSError:
-                    pass
-        status.success("🎉 新成片已通过 MP4 校验，旧成片已安全替换。")
-        st.rerun()
-    except Exception as e:
-        status.error(f"合成失败：{e}。旧成片仍然保留。")
-
-# 预览与下载：预览用轻量版；下载使用完整高清母版。
-saved_video = st.session_state.get("final_rendered_mp4") or _store.get("final_rendered_mp4")
-saved_preview = st.session_state.get("final_rendered_preview") or _store.get("final_rendered_preview")
-if not (isinstance(saved_video, str) and os.path.isfile(saved_video) and os.path.getsize(saved_video) > 1024):
-    export_dir = os.path.join(tempfile.gettempdir(), "toonflow_exports")
-    if os.path.isdir(export_dir):
-        mp4_files = [os.path.join(export_dir, f) for f in os.listdir(export_dir) if f.startswith("final_video_") and f.endswith(".mp4")]
-        mp4_files = [p for p in mp4_files if os.path.isfile(p) and os.path.getsize(p) > 1024]
-        if mp4_files:
-            saved_video = max(mp4_files, key=os.path.getmtime)
-            _store["final_rendered_mp4"] = saved_video
-            st.session_state["final_rendered_mp4"] = saved_video
-            candidate_preview = os.path.join(export_dir, os.path.basename(saved_video).replace("final_video_", "preview_"))
-            saved_preview = candidate_preview if os.path.isfile(candidate_preview) else saved_video
-
-if isinstance(saved_video, str) and os.path.isfile(saved_video) and os.path.getsize(saved_video) > 1024:
-    st.markdown("### 4. 成片预览与导出")
-    preview_to_show = saved_preview if isinstance(saved_preview, str) and os.path.isfile(saved_preview) else saved_video
-    try:
-        st.video(str(preview_to_show), format="video/mp4")
-    except Exception as e:
-        st.warning(f"预览文件读取失败，但高清 MP4 仍保存在服务器：{e}")
-
-    size_mb = os.path.getsize(saved_video) / (1024 * 1024)
-    st.caption(f"高清文件：{os.path.basename(saved_video)}｜{size_mb:.1f} MB｜预览：{os.path.basename(preview_to_show)}")
-
-    try:
-        version_parts = tuple(int(x) for x in re.findall(r"\d+", getattr(st, "__version__", "0.0"))[:2])
-    except Exception:
-        version_parts = (0, 0)
-    if version_parts >= (1, 52):
-        # Streamlit 1.52+ 支持 callable 延迟读取；1GB 部署不要把整部 MP4 常驻下载缓存。
-        def _open_mp4_for_download():
-            # Streamlit 在用户点击时才调用；返回文件句柄，不提前把整部 MP4 放进 session 内存。
-            return open(saved_video, "rb")
-
-        st.download_button(
-            label="⬇️ 下载最终高清 MP4 视频成片",
-            data=_open_mp4_for_download,
-            file_name=os.path.basename(saved_video),
-            mime="video/mp4",
-            type="primary",
-            use_container_width=True,
-            key=f"download_{os.path.basename(saved_video)}",
-            on_click="ignore",
-        )
-    else:
-        st.warning(f"当前 Streamlit 版本为 {getattr(st, '__version__', '未知')}；建议升级至 1.52+ 以启用大文件延迟下载，降低 1GB 内存压力。")
-        with open(saved_video, "rb") as video_file:
-            st.download_button(
-                label="⬇️ 下载最终高清 MP4 视频成片",
-                data=video_file,
-                file_name=os.path.basename(saved_video),
-                mime="video/mp4",
-                type="primary",
-                use_container_width=True,
-                key=f"download_{os.path.basename(saved_video)}",
-            )
-else:
-    st.info("还没有可预览的成片。先完成素材匹配，再点击「生成并替换最终 MP4」。")
+        with open(concat_txt, "w", encoding

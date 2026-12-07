@@ -778,11 +778,12 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
         cards = _parse_kv_pairs(chart_data)
         if cards:
             count = len(cards)
-            gap = int(w * 0.05)
-            card_w = min(int(w * 0.35), max(int(w * 0.12), (area_w - gap * (count - 1)) // count))
-            card_top = int(h * 0.32)
-            card_bottom = int(h * 0.78)
-            header_h = int(h * 0.15)
+            gap = int(w * 0.03) # 卡片间距
+            card_w = min(int(w * 0.28), (area_w - gap * (count - 1)) // count)  # 单卡宽度（不超过屏宽 28%）
+            start_x = area_left + (area_w - (card_w * count + gap * (count - 1))) // 2  # 整组居中起点
+            
+            card_top, card_bottom, header_h = int(h * 0.35), int(h * 0.75), int(h * 0.12)
+            
             for i, (c_title, c_body) in enumerate(cards):
                 c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)

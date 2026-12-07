@@ -817,7 +817,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             max_val = max((p[1] for p in pairs if p[1] is not None), default=1.0) or 1.0
 
             axis_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            axis_pad = int(area_w * 0.10)  # 左右各缩进 10%，改短横线（调大数值更短）
+            axis_pad = int(area_w * 0.10)  # 左右各缩进 20%，改短横线（调大数值更短）
             draw_metal_line(ImageDraw.Draw(axis_c), [(area_left, area_bottom), (area_right, area_bottom)], COLOR_THEME_PRIMARY, width=max(2, int(h * 0.003)))
             abuf = BytesIO()
             axis_c.save(abuf, format="PNG")

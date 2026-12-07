@@ -828,7 +828,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             draw_metal_line(
                 ImageDraw.Draw(axis_c),
                 [(plot_left, area_bottom), (plot_right, area_bottom)],
-                COLOR_THEME_ACCENT,                   # ← 折线颜色
+                COLOR_THEME_PRIMARY,                   # ← 折线颜色
                 width=max(2, int(h * 0.001)), # ← 线条粗细就在这里改
             )
             abuf = BytesIO()

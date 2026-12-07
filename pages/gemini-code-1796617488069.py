@@ -714,7 +714,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             step = (last_x - first_x) // max(1, count - 1) if count > 1 else 0
 
             line_c = Image.new("RGBA", (w, h), COLOR_THEME_ACCENT)
-            draw_metal_line(ImageDraw.Draw(line_c), [(first_x, cy), (last_x, cy)], COLOR_THEME_PRIMARY, width=max(3, int(h * 0.004)))
+            draw_metal_line(ImageDraw.Draw(line_c), [(first_x, cy), (last_x, cy)], COLOR_TITLE_MAIN, width=max(3, int(h * 0.002)))
             lbuf = BytesIO()
             line_c.save(lbuf, format="PNG")
             layers.append({"png": lbuf.getvalue(), "start": 0.35, "dir": "right", "cue": None, "role": "chart"})
@@ -752,7 +752,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     c,
                     (px - cw_ss // 2, cy_ss + box_top_offset * ss, px + cw_ss // 2, cy_ss + box_bottom_offset * ss),
                     int(h * 0.016 * ss),
-                    (26, 38, 58),
+                    COLOR_SUBTITLE,
                     a_top=205,
                     a_bot=130,
                     border_w=max(3, int(h * 0.003 * ss)),
@@ -787,11 +787,10 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             for i, (c_title, c_body) in enumerate(cards):
                 c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
                 d = ImageDraw.Draw(c)
-                start_x = area_left + max(0, (area_w - (card_w * count + gap * (count - 1))) // 2)
                 cx1 = start_x + i * (card_w + gap)
                 cx2 = cx1 + card_w
                 rad_card = int(h * 0.018)
-                draw_metal_box(c, (cx1, card_top, cx2, card_bottom), rad_card, (22, 32, 48), a_top=210, a_bot=140, border_w=max(2, int(h * 0.003)), round_bottom=True)
+                draw_metal_box(c, (cx1, card_top, cx2, card_bottom), rad_card, COLOR_SUBTITLE, a_top=210, a_bot=140, border_w=max(2, int(h * 0.003)), round_bottom=True)
                 draw_metal_box(c, (cx1, card_top, cx2, card_top + header_h), rad_card, COLOR_THEME_PRIMARY, a_top=165, a_bot=65, border_w=max(2, int(h * 0.003)), round_bottom=False)
                 d.text((cx1 + int(w * 0.014), card_top + int(header_h * 0.24)), c_title.strip(), fill=COLOR_TITLE_MAIN, font=font_sm)
                 body_str = c_body.strip()
@@ -848,7 +847,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
                     pts.append((px, py, label, disp_v, raw_v))
 
                 line_c = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-                draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts],(255,255,255), width=max(3, int(h * 0.002)))
+                draw_metal_line(ImageDraw.Draw(line_c), [(p[0], p[1]) for p in pts],COLOR_TITLE_MAIN, width=max(3, int(h * 0.002)))
                 lbuf = BytesIO()
                 line_c.save(lbuf, format="PNG")
                 layers.append({"png": lbuf.getvalue(), "start": 0.65, "dir": "right", "cue": None, "role": "chart"})

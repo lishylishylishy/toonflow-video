@@ -66,9 +66,8 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
     if "insufficientPermissions" in err_str or "403" in err_str:
       return {
           "error": (
-              "当前 youtube_token 仅包含上传权限（youtube.upload），缺少读取权限"
-              "（youtube.readonly）。请在本地重新运行授权脚本勾选读取权限并更新"
-              " Secrets。"
+              "当前 youtube_token 缺少读取权限（youtube.readonly），"
+              "请按下方步骤重新生成双权限 token 并更新 Secrets。"
           )
       }
     return {"error": err_str}
@@ -126,8 +125,7 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
       snip = v.get("snippet", {})
       stat = v.get("statistics", {})
       status_obj = v.get("status", {})
-      pub_iso = snip.get("publishedAt", "")
-      pub_raw = pub_iso[:16].replace("T", " ")
+      pub_raw = snip.get("publishedAt", "")[:16].replace("T", " ")
       privacy = status_obj.get("privacyStatus", "")
       pub_at = status_obj.get("publishAt", "")
       state_label = (
@@ -226,15 +224,21 @@ def fetch_bilibili_full_analytics(max_videos: int = 50) -> dict:
 
 
 # ==============================================================================
-# 📈 3. 辅助函数：绘制随时间变化的线性折线图
+# 📈 3. 辅助函数：绘制随时间变化的线性折线图（带列名安全校验）
 # ==============================================================================
 def render_timeline_line_charts(df: pd.DataFrame, time_col: str, metric_col: str):
-  chart_df = df[[time_col, "视频标题", metric_col]].copy()
-  chart_df = chart_df[chart_df[time_col] != ""].sort_values(by=time_col, ascending=True)
+  if df is None or df.empty:
+    return
+  if time_col not in df.columns or metric_col not in df.columns:
+    return
+
+  chart_df = df[[time_col, metric_col]].copy()
+  chart_df = chart_df[chart_df[time_col] != ""].sort_values(
+      by=time_col, ascending=True
+  )
   if chart_df.empty:
     return
 
-  # 若同一分钟内有多条视频，构造带时间标签的横坐标
   chart_df["时间节点"] = pd.to_datetime(chart_df[time_col])
   chart_df["累计总播放"] = chart_df[metric_col].cumsum()
 
@@ -353,5 +357,4 @@ with tab_bili:
       )
     else:
       st.info(
-          "当前账号下暂无已公开投稿视频（注：正在审核中或未到定时发布时间的稿件需审核通过公开后才会出现在列表中）。"
-      )
+          "当前

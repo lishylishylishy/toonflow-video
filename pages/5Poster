@@ -1,10 +1,86 @@
-from google_auth_oauthlib.flow import InstalledAppFlow
+import json
+import os
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaFileUpload
+import streamlit as st
 
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
-flow = InstalledAppFlow.from_client_secrets_file("client_secret.json", SCOPES)
-# 自动打开浏览器让你登录授权
-creds = flow.run_local_server(port=0)
+st.set_page_config(page_title="一键发布到 YouTube", page_icon="🎬")
+st.title("🎬 一键发布短视频到 YouTube")
 
-with open("token.json", "w") as f:
-  f.write(creds.to_json())
-print("成功！token.json 已生成在桌面！")
+# 1. 上传视频文件
+uploaded_video = st.file_uploader("选择生成好的 MP4 视频", type=["mp4"])
+
+# 2. 填写视频信息
+video_title = st.text_input("视频标题", value="我的自动生成短视频")
+video_desc = st.text_area(
+    "视频简介", value="这是通过 Python 自动制作并发布的短视频。"
+)
+video_tags = st.text_input("标签（用英文逗号隔开）", value="Python,短视频,自动化")
+
+# 3. 发布按钮
+if st.button("🚀 一键上传到 YouTube", type="primary"):
+  if uploaded_video is None:
+    st.warning("请先选择一个 MP4 视频文件！")
+  elif "youtube_token" not in st.secrets:
+    st.error(
+        "未检测到 youtube_token，请先在 Streamlit 后台 Settings -> Secrets"
+        " 中配置！"
+    )
+  else:
+    with st.spinner("正在连接 YouTube 并上传视频，请稍候..."):
+      temp_path = "temp_youtube_upload.mp4"
+      with open(temp_path, "wb") as f:
+        f.write(uploaded_video.getbuffer())
+
+      try:
+        # 读取 Secrets 中的通行证
+        token_info = json.loads(st.secrets["youtube_token"])
+        creds = Credentials.from_authorized_user_info(token_info)
+
+        # 如果短期 token 已过期，自动使用 refresh_token 刷新
+        if creds.expired and creds.refresh_token:
+          creds.refresh(Request())
+
+        # 连接 YouTube Data API v3
+        youtube = build("youtube", "v3", credentials=creds)
+
+        # 组装视频元数据
+        request_body = {
+            "snippet": {
+                "title": video_title,
+                "description": video_desc,
+                "tags": [
+                    tag.strip() for tag in video_tags.split(",") if tag.strip()
+                ],
+                "categoryId": "22",  # 22 为“人物与博客”分类
+            },
+            "status": {
+                # 未过 Google 官方审核前只能填 private（私享），审核通过后可改为 public
+                "privacyStatus": "private",
+                "selfDeclaredMadeForKids": False,
+            },
+        }
+
+        # 执行上传
+        media = MediaFileUpload(
+            temp_path, chunksize=-1, resumable=True, mimetype="video/mp4"
+        )
+        request = youtube.videos().insert(
+            part="snippet,status", body=request_body, media_body=media
+        )
+        response = request.execute()
+
+        video_id = response["id"]
+        st.success("✅ 上传成功！视频已存入你的 YouTube 频道后台（私享状态）。")
+        st.markdown(
+            f"👉 **[点击这里直接打开 YouTube 工作室并设为公开](https://studio.youtube.com/video/{video_id}/edit)**"
+        )
+
+      except Exception as e:
+        st.error(f"上传出错：{e}")
+      finally:
+        # 清理临时视频文件，释放服务器空间
+        if os.path.exists(temp_path):
+          os.remove(temp_path)

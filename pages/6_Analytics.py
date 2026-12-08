@@ -13,7 +13,7 @@ import streamlit as st
 st.set_page_config(page_title="全平台视频数据中心", page_icon="📊", layout="wide")
 st.title("📊 全平台账号与视频数据中心（6/6）")
 st.caption(
-    "直接拉取 YouTube 频道与 Bilibili 账号下的全部已发布视频及实时播放数据。"
+    "直接拉取 YouTube 频道与 Bilibili 账号下的全部已发布视频、实时播放数据及时间趋势折线图。"
 )
 
 
@@ -55,12 +55,24 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
 
   youtube = build("youtube", "v3", credentials=creds)
 
-  # 1. 获取频道整体统计 & 上传播放列表 ID
-  ch_resp = (
-      youtube.channels()
-      .list(part="snippet,statistics,contentDetails", mine=True)
-      .execute()
-  )
+  try:
+    ch_resp = (
+        youtube.channels()
+        .list(part="snippet,statistics,contentDetails", mine=True)
+        .execute()
+    )
+  except Exception as e:
+    err_str = str(e)
+    if "insufficientPermissions" in err_str or "403" in err_str:
+      return {
+          "error": (
+              "当前 youtube_token 仅包含上传权限（youtube.upload），缺少读取权限"
+              "（youtube.readonly）。请在本地重新运行授权脚本勾选读取权限并更新"
+              " Secrets。"
+          )
+      }
+    return {"error": err_str}
+
   items = ch_resp.get("items", [])
   if not items:
     return {"error": "未查询到关联的 YouTube 频道"}
@@ -81,7 +93,6 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
       "video_count": int(ch_stats.get("videoCount", 0)),
   }
 
-  # 2. 从 uploads 播放列表获取所有视频 ID
   video_ids = []
   next_page_token = None
   while uploads_playlist_id and len(video_ids) < max_videos:
@@ -103,7 +114,6 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
     if not next_page_token:
       break
 
-  # 3. 批量获取每个视频的详细信息与统计数据
   video_rows = []
   for i in range(0, len(video_ids), 50):
     batch_ids = video_ids[i : i + 50]
@@ -116,7 +126,8 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
       snip = v.get("snippet", {})
       stat = v.get("statistics", {})
       status_obj = v.get("status", {})
-      pub_raw = snip.get("publishedAt", "")[:16].replace("T", " ")
+      pub_iso = snip.get("publishedAt", "")
+      pub_raw = pub_iso[:16].replace("T", " ")
       privacy = status_obj.get("privacyStatus", "")
       pub_at = status_obj.get("publishAt", "")
       state_label = (
@@ -188,7 +199,7 @@ async def _fetch_bili_async(max_videos: int = 50) -> dict:
         "封面": pic,
         "视频标题": item.get("title", ""),
         "BV号": bvid,
-        "投稿时间(北京)": pub_time,
+        "投稿时间": pub_time,
         "播放量": play_cnt,
         "弹幕数": dm_cnt,
         "评论数": cmt_cnt,
@@ -215,7 +226,35 @@ def fetch_bilibili_full_analytics(max_videos: int = 50) -> dict:
 
 
 # ==============================================================================
-# 📈 3. 页面渲染：双平台总览指标卡片 + 详细数据表
+# 📈 3. 辅助函数：绘制随时间变化的线性折线图
+# ==============================================================================
+def render_timeline_line_charts(df: pd.DataFrame, time_col: str, metric_col: str):
+  chart_df = df[[time_col, "视频标题", metric_col]].copy()
+  chart_df = chart_df[chart_df[time_col] != ""].sort_values(by=time_col, ascending=True)
+  if chart_df.empty:
+    return
+
+  # 若同一分钟内有多条视频，构造带时间标签的横坐标
+  chart_df["时间节点"] = pd.to_datetime(chart_df[time_col])
+  chart_df["累计总播放"] = chart_df[metric_col].cumsum()
+
+  c_left, c_right = st.columns(2)
+  with c_left:
+    st.markdown(f"**📈 各期视频{metric_col}走势（按发布时间）**")
+    st.line_chart(
+        chart_df.set_index("时间节点")[[metric_col]],
+        use_container_width=True,
+    )
+  with c_right:
+    st.markdown(f"**📊 账号累计{metric_col}增长曲线**")
+    st.line_chart(
+        chart_df.set_index("时间节点")[["累计总播放"]],
+        use_container_width=True,
+    )
+
+
+# ==============================================================================
+# 📊 4. 页面渲染：双平台总览指标 + 时间折线图 + 详细数据表
 # ==============================================================================
 tab_yt, tab_bili = st.tabs(
     ["📺 YouTube 频道全部数据", "🅱️ Bilibili 账号全部数据"]
@@ -245,10 +284,13 @@ with tab_yt:
     m4.metric("近期视频总点赞", f"{total_likes_yt:,}")
     m5.metric("近期视频总评论", f"{total_comments_yt:,}")
 
-    st.divider()
-    st.subheader("所有视频数据明细")
     if v_yt:
       df_yt = pd.DataFrame(v_yt)
+      st.divider()
+      render_timeline_line_charts(df_yt, "发布时间", "观看量")
+
+      st.divider()
+      st.subheader("所有视频数据明细")
       st.dataframe(
           df_yt,
           use_container_width=True,
@@ -288,10 +330,13 @@ with tab_bili:
     bm4.metric("总弹幕数", f"{s_b['total_danmaku']:,}")
     bm5.metric("总评论数", f"{s_b['total_comment']:,}")
 
-    st.divider()
-    st.subheader("所有投稿视频明细")
     if v_b:
       df_bili = pd.DataFrame(v_b)
+      st.divider()
+      render_timeline_line_charts(df_bili, "投稿时间", "播放量")
+
+      st.divider()
+      st.subheader("所有投稿视频明细")
       st.dataframe(
           df_bili,
           use_container_width=True,

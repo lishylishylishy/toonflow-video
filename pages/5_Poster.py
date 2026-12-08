@@ -1,5 +1,8 @@
+import glob
 import json
 import os
+import tempfile
+import time
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials as UserCredentials
 from google.oauth2.service_account import Credentials as ServiceCredentials
@@ -12,12 +15,12 @@ import streamlit as st
 st.set_page_config(page_title="全自动视频发布中心", page_icon="🚀", layout="wide")
 st.title("🚀 全自动视频发布中心（5/5）")
 st.caption(
-    "精准锁定第 4 页合成的最终高清成片，读取 Google 表格 motion-Script 调用"
-    " Gemini 生成标题与简介，一键发布至 YouTube。"
+    "仅读取第 4 页导出目录中的最终高清母带成片，读取 Google 表格调用选定"
+    " Gemini 模型写标题，一键发布至 YouTube。"
 )
 
 # ==============================================================================
-# ⚙️ 1. 全局配置（100% 对齐你前几页与 4_Render.py 的真实配置）
+# ⚙️ 1. 全局配置（与 4_Render.py 保持一致）
 # ==============================================================================
 SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
 TAB_NAME_MOTION = "motion-Script"
@@ -36,6 +39,7 @@ RECOMMENDED_MODELS = {
     "gemini-3.5-flash-lite": "⚡ gemini-3.5-flash-lite (推荐！)",
     "gemini-3.1-flash-lite": "⚡ gemini-3.1-flash-lite (额度大！)",
     "gemini-3.8-flash": "🧠 gemini-3.8-flash (最新性能王！)",
+    "gemini-2.5-flash": "🛡️ gemini-2.5-flash (高稳定版)",
 }
 
 
@@ -54,67 +58,104 @@ def get_config(keys, default=""):
 
 
 # ==============================================================================
-# 💾 2. 跨页面共享存储（仅读取 4_Render.py 写入的 final_rendered_mp4，绝不抓取素材）
+# 🎬 2. 抓取第 4 页最终成片并同步到 Poster 独立缓存（绝不触碰前序素材）
 # ==============================================================================
-@st.cache_resource
-def get_global_store() -> dict:
-  return {
-      "script_data": [],
-      "final_rendered_mp4": None,
-      "final_rendered_preview": None,
-  }
+def sync_latest_rendered_mp4_to_poster_cache() -> (
+    tuple[str | None, str | None]
+):
+  """
+    仅扫描 4_Render.py 专属导出目录 toonflow_exports 下的 final_video_*.mp4，
+    并同步到 Poster 专属 session_state 缓存，完全隔离前几页素材缓存。
+    """
+  persist_dir = os.path.join(tempfile.gettempdir(), "toonflow_exports")
+  if os.path.isdir(persist_dir):
+    candidates = [
+        p
+        for p in glob.glob(os.path.join(persist_dir, "final_video_*.mp4"))
+        if os.path.isfile(p) and os.path.getsize(p) > 1024
+    ]
+    if candidates:
+      latest_mp4 = max(candidates, key=os.path.getmtime)
+      stamp = (
+          os.path.basename(latest_mp4)
+          .replace("final_video_", "")
+          .replace(".mp4", "")
+      )
+      matching_preview = os.path.join(persist_dir, f"preview_{stamp}.mp4")
+      if (
+          not os.path.isfile(matching_preview)
+          or os.path.getsize(matching_preview) <= 1024
+      ):
+        matching_preview = latest_mp4
 
+      # 同步写入 Poster 专属缓存键（不干扰其他页面）
+      st.session_state["poster_locked_mp4"] = latest_mp4
+      st.session_state["poster_locked_preview"] = matching_preview
+      return latest_mp4, matching_preview
 
-_store = get_global_store()
-
-
-def get_rendered_final_mp4() -> str | None:
-  """只读取第 4 页合成完毕的高清母带成片路径，绝不触碰前几页素材缓存"""
-  mp4_path = _store.get("final_rendered_mp4")
+  # 若目录暂无新文件，检查 Poster 自身缓存是否仍有效
+  cached_mp4 = st.session_state.get("poster_locked_mp4")
   if (
-      isinstance(mp4_path, str)
-      and os.path.isfile(mp4_path)
-      and os.path.getsize(mp4_path) > 1024
+      isinstance(cached_mp4, str)
+      and os.path.isfile(cached_mp4)
+      and os.path.getsize(cached_mp4) > 1024
   ):
-    return mp4_path
-  return None
+    cached_preview = st.session_state.get("poster_locked_preview") or cached_mp4
+    return cached_mp4, cached_preview
+
+  st.session_state["poster_locked_mp4"] = None
+  st.session_state["poster_locked_preview"] = None
+  return None, None
 
 
-final_mp4_path = get_rendered_final_mp4()
+col_head1, col_head2 = st.columns([3, 1])
+with col_head1:
+  st.subheader("1. 锁定第 4 页最终成片")
+with col_head2:
+  if st.button(
+      "🔄 抓取第 4 页最新成片", type="secondary", use_container_width=True
+  ):
+    sync_latest_rendered_mp4_to_poster_cache()
+    st.rerun()
 
-st.subheader("1. 锁定第 4 页最终成片（已隔离前序素材）")
+final_mp4_path, preview_mp4_path = sync_latest_rendered_mp4_to_poster_cache()
+
 if final_mp4_path:
   file_size_mb = os.path.getsize(final_mp4_path) / (1024 * 1024)
-  st.success(
-      f"✅ 已精准锁定第 4 页生成的最终高清成片：`{os.path.basename(final_mp4_path)}`"
-      f"（大小：{file_size_mb:.2f} MB）"
+  gen_time_str = time.strftime(
+      "%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(final_mp4_path))
   )
-  preview_path = _store.get("final_rendered_preview") or final_mp4_path
-  if isinstance(preview_path, str) and os.path.isfile(preview_path):
+  st.success(
+      f"✅ 已同步第 4 页高清成片至发布缓存：`{os.path.basename(final_mp4_path)}`"
+      f"（大小：{file_size_mb:.2f} MB ｜ 生成时间：{gen_time_str}）"
+  )
+  if preview_mp4_path and os.path.isfile(preview_mp4_path):
     with st.expander("点击展开预览当前锁定成片", expanded=False):
-      st.video(preview_path)
+      st.video(preview_mp4_path)
 else:
   st.warning(
-      "⚠️ 尚未检测到第 4 页生成的最终成片！请先前往 **4_Render** 页面点击「🚀"
-      " 一键合成完整视频成片」，或下方手动上传。"
+      "⚠️ 暂未检测到第 4 页生成的最终成片。请先在 **4_Render** 页面完成合成（或重启后重新合成），也可下方手动上传。"
   )
   manual_upload = st.file_uploader(
       "备用通道：手动拖入 MP4 成片", type=["mp4"]
   )
   if manual_upload:
-    temp_manual = "temp_manual_poster.mp4"
+    temp_manual = os.path.join(
+        tempfile.gettempdir(), "poster_manual_upload.mp4"
+    )
     with open(temp_manual, "wb") as f:
       f.write(manual_upload.getbuffer())
+    st.session_state["poster_locked_mp4"] = temp_manual
+    st.session_state["poster_locked_preview"] = temp_manual
     final_mp4_path = temp_manual
 
 st.divider()
 
 
 # ==============================================================================
-# 🤖 3. 读取 Google 表格 motion-Script & 调用 Gemini AI 自动写标题与简介
+# 🤖 3. 读取 Google 表格 motion-Script & 调用选定 Gemini 模型生成标题
 # ==============================================================================
 def fetch_motion_records_direct() -> list[dict]:
-  """使用与 4_Render.py 完全一致的 GCP_SA_KEY 直接读取 motion-Script 表"""
   sheet_url = get_config(
       ["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], SHEET_EDIT_URL
   )
@@ -150,7 +191,6 @@ def fetch_motion_records_direct() -> list[dict]:
 
 
 def build_script_summary(records: list[dict]) -> str:
-  """严格按照 MOTION_HEADERS 提取：序号、片段、标题文字、配音文字"""
   lines = []
   for idx, row in enumerate(records, 1):
     seq = str(row.get("序号") or idx).strip()
@@ -165,7 +205,7 @@ def build_script_summary(records: list[dict]) -> str:
 
 
 def generate_metadata_with_gemini(script_text: str, model_name: str) -> dict:
-  """调用你已配置的 Gemini API Key 与推荐模型生成标题、简介和标签"""
+  """严格使用用户在下拉框选中的单一模型生成元数据，不自动切换其他模型"""
   api_key = get_config(GEMINI_API_KEY_SECRET_KEYS)
   if not api_key:
     raise RuntimeError(
@@ -192,6 +232,10 @@ def generate_metadata_with_gemini(script_text: str, model_name: str) -> dict:
       "generationConfig": {"responseMimeType": "application/json"},
   }
   resp = requests.post(url, json=payload, timeout=30)
+  if resp.status_code == 503:
+    raise RuntimeError(
+        f"Google {model_name} 服务器当前临时拥堵（503），请在左侧下拉框换一个模型再点一次。"
+    )
   resp.raise_for_status()
   raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
   clean_json = (
@@ -216,14 +260,10 @@ with col_ai2:
       "✨ 读取表格并让 AI 写标题", type="primary", use_container_width=True
   ):
     try:
-      with st.spinner("正在读取 Google 表格 motion-Script 并调用 Gemini 生成..."):
-        # 每次点击主动拉取最新表格，确保与你刚改的表格内容同步
+      with st.spinner(
+          f"正在读取 Google 表格并调用 {selected_model} 生成标题..."
+      ):
         latest_records = fetch_motion_records_direct()
-        if latest_records:
-          _store["script_data"] = latest_records
-        else:
-          latest_records = _store.get("script_data") or []
-
         script_summary = build_script_summary(latest_records)
         if not script_summary:
           st.warning(
@@ -240,7 +280,7 @@ with col_ai2:
               " 生成标题与简介！"
           )
     except Exception as e:
-      st.error(f"读取表格或 AI 生成失败：{e}")
+      st.error(f"生成失败：{e}")
 
 if "poster_yt_title" not in st.session_state:
   st.session_state["poster_yt_title"] = "我的自动生成短视频"
@@ -293,7 +333,7 @@ if st.button(
                 "categoryId": "22",
             },
             "status": {
-                "privacyStatus": "private",  # 未过 Google 官方审核前保持 private，审核通过后可改为 public
+                "privacyStatus": "private",
                 "selfDeclaredMadeForKids": False,
             },
         }

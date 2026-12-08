@@ -582,14 +582,14 @@ with bili_col:
       raise RuntimeError("B站投稿必须包含封面图，请开启自动截取或上传封面。")
 
     meta = video_uploader.VideoMeta(
-        tid=tid,
-        title=title[:80],
-        desc=desc[:2000],
-        cover=cover_file,
-        tags=tags_list[:10] if tags_list else ["科普", "短视频"],
-        copyright=1 if is_original else 2,
-        source="" if is_original else "网络",
-        dtime=dtime_ts,
+      tid=tid,
+      title=title[:80],
+      desc=desc[:2000],
+      cover=cover_file,
+      tags=tags_list[:10] if tags_list else ["科普", "短视频"],
+      original=is_original,
+      source="" if is_original else "网络",
+      dtime=dtime_ts,
     )
     page = video_uploader.VideoUploaderPage(
         path=mp4_file,

@@ -2168,6 +2168,7 @@ def _build_ready_scenes(records: list[dict], caches: dict, voice_mode: str):
     for idx, row in enumerate(records):
         seq = _norm_seq_id(row, idx)
         problems = []
+        duration = 3.0  # ← 加上这一行兜底默认值，防止缺配音时报错崩溃
         if seq in duplicate_seqs:
             rows_desc = "、".join(str(r) for r in duplicate_seqs[seq])
             problems.append(f"Google 表格中存在重复序号 {seq}（第 {rows_desc} 行），无法安全匹配缓存素材")

@@ -1,9 +1,13 @@
+import asyncio
+import datetime
 import glob
 import json
 import os
 import subprocess
 import tempfile
 import time
+from bilibili_api import Credential as BiliCredential
+from bilibili_api import video_uploader
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials as UserCredentials
 from google.oauth2.service_account import Credentials as ServiceCredentials
@@ -17,7 +21,7 @@ st.set_page_config(page_title="全自动视频发布中心", page_icon="🚀", l
 st.title("🚀 全自动视频发布中心（5/5）")
 st.caption(
     "锁定第 4 页高清成片 → AI 生成标题与简介 → 自定义截取/上传封面 →"
-    " 一键公开发布至 YouTube。"
+    " 一键同步发布至 YouTube 与 Bilibili。"
 )
 
 # ==============================================================================
@@ -42,6 +46,17 @@ RECOMMENDED_MODELS = {
     "gemini-3.8-flash": "🧠 gemini-3.8-flash (最新性能王！)",
     "gemini-2.5-flash": "🛡️ gemini-2.5-flash (高稳定版)",
 }
+# B站常用分区 TID 对照表
+BILI_ZONES = {
+    201: "科技 · 科学科普 (推荐)",
+    95: "科技 · 数码",
+    208: "知识 · 校园学习",
+    209: "知识 · 职业职场",
+    207: "知识 · 财经商业",
+    124: "知识 · 社科·法律·心理",
+    171: "游戏 · 电子竞技",
+    138: "生活 · 搞笑",
+}
 
 
 def get_config(keys, default=""):
@@ -59,7 +74,7 @@ def get_config(keys, default=""):
 
 
 # ==============================================================================
-# 🎬 2. 抓取第 4 页最终成片与视频时长检测
+# 🎬 2. 抓取第 4 页最终成片与封面工具
 # ==============================================================================
 def sync_latest_rendered_mp4_to_poster_cache() -> (
     tuple[str | None, str | None]
@@ -104,7 +119,6 @@ def sync_latest_rendered_mp4_to_poster_cache() -> (
 
 
 def get_video_duration_sec(video_path: str) -> float:
-  """获取视频总时长（秒），用于封面截取滑块上限"""
   cmd = [
       "ffprobe",
       "-v",
@@ -125,7 +139,6 @@ def get_video_duration_sec(video_path: str) -> float:
 
 
 def extract_auto_thumbnail(video_path: str, sec: float = 2.0) -> str | None:
-  """从成片指定秒数截取高清封面图"""
   thumb_path = os.path.join(tempfile.gettempdir(), "poster_auto_thumb.jpg")
   cmd = [
       "ffmpeg",
@@ -255,10 +268,10 @@ def generate_metadata_with_gemini(script_text: str, model_name: str) -> dict:
     )
 
   prompt = f"""
-你是一个专业的 YouTube 短视频运营专家。请根据以下视频分镜脚本，生成极具吸引力的 YouTube 视频标题、简介和标签。
+你是一个专业的短视频运营专家。请根据以下视频分镜脚本，生成极具吸引力的视频标题、简介和标签（适配 YouTube 与 Bilibili）。
 要求：
 1. 标题（title）：简短有力、制造悬念或直接点出核心价值（控制在 60 字以内，不要带书名号）。
-2. 简介（description）：清晰概括视频核心看点，分段合理，适合 YouTube 展示。
+2. 简介（description）：清晰概括视频核心看点，分段合理。
 3. 标签（tags）：5~8 个高相关度关键词，用英文逗号分隔。
 
 请严格以纯 JSON 格式返回，不要包含任何 Markdown 代码块标记：
@@ -326,19 +339,18 @@ if "poster_yt_desc" not in st.session_state:
 if "poster_yt_tags" not in st.session_state:
   st.session_state["poster_yt_tags"] = "短视频,自动化,科普"
 
-video_title = st.text_input("视频标题（可手动微调）", key="poster_yt_title")
-video_desc = st.text_area("视频简介", key="poster_yt_desc", height=120)
+video_title = st.text_input("视频标题（双平台共用，可微调）", key="poster_yt_title")
+video_desc = st.text_area("视频简介（双平台共用）", key="poster_yt_desc", height=110)
 video_tags = st.text_input("视频标签（英文逗号分隔）", key="poster_yt_tags")
 
 st.divider()
 
 # ==============================================================================
-# 🖼️ 4. 封面图自定义截取 & 一键公开发布（无需再进 YouTube 后台手动点发布）
+# 🖼️ 4. 封面图设置（YouTube 与 Bilibili 共用同一张封面）
 # ==============================================================================
-st.subheader("3. 封面图设置与发布状态")
-
-pub_c1, pub_c2 = st.columns(2)
-with pub_c1:
+st.subheader("3. 封面图设置（YouTube & Bilibili 共用）")
+thumb_c1, thumb_c2 = st.columns([1.2, 1.8])
+with thumb_c1:
   thumb_mode = st.radio(
       "封面图来源",
       ["自定义截取成片某一秒（推荐）", "手动上传封面图片", "不设置封面"],
@@ -352,132 +364,278 @@ with pub_c1:
     )
     default_sec = min(2.0, max(0.0, max_vid_sec - 0.5))
     thumb_sec = st.slider(
-        "拖动选择截取第几秒作为封面（支持 0.1 秒精细微调）",
+        "拖动选择截取第几秒（支持 0.1 秒精细微调）",
         min_value=0.0,
         max_value=float(round(max(0.5, max_vid_sec - 0.1), 1)),
         value=float(round(default_sec, 1)),
         step=0.1,
     )
-    if final_mp4_path:
-      preview_thumb = extract_auto_thumbnail(final_mp4_path, thumb_sec)
-      if preview_thumb:
-        st.image(
-            preview_thumb,
-            caption=f"当前预览：第 {thumb_sec:.1f} 秒画面（发布时将自动设为 YouTube 封面）",
-            width=340,
-        )
   elif thumb_mode == "手动上传封面图片":
     custom_thumb_file = st.file_uploader(
         "上传 JPG / PNG 封面（小于 2MB）", type=["jpg", "jpeg", "png"]
     )
 
-with pub_c2:
+with thumb_c2:
+  if thumb_mode == "自定义截取成片某一秒（推荐）" and final_mp4_path:
+    preview_thumb = extract_auto_thumbnail(final_mp4_path, thumb_sec)
+    if preview_thumb:
+      st.image(
+          preview_thumb,
+          caption=f"当前预览：第 {thumb_sec:.1f} 秒画面（发布时将同步作为 YouTube 与 B站封面）",
+          width=360,
+      )
+
+
+def prepare_final_thumbnail_path() -> str | None:
+  if thumb_mode == "自定义截取成片某一秒（推荐）" and final_mp4_path:
+    return extract_auto_thumbnail(final_mp4_path, thumb_sec)
+  elif thumb_mode == "手动上传封面图片" and custom_thumb_file:
+    ext = (
+        ".png" if custom_thumb_file.name.lower().endswith(".png") else ".jpg"
+    )
+    t_path = os.path.join(tempfile.gettempdir(), f"poster_custom_thumb{ext}")
+    with open(t_path, "wb") as f:
+      f.write(custom_thumb_file.getbuffer())
+    return t_path
+  return None
+
+
+st.divider()
+
+# ==============================================================================
+# 📤 5. 双平台发布控制台（左侧 YouTube ｜ 右侧 Bilibili）
+# ==============================================================================
+st.subheader("4. 一键发布到各平台")
+yt_col, bili_col = st.columns(2)
+
+# -------------------- 左侧：YouTube 发布区 --------------------
+with yt_col:
+  st.markdown("### 📺 YouTube 发布")
   privacy_choice = st.selectbox(
-      "发布状态（默认“立即公开”，点发布后直接全网可见）",
+      "YouTube 发布状态",
       [
-          "public（立即公开发布，无需再去后台手动操作）",
+          "public（立即公开发布，全网可见）",
+          "schedule（定时/延时发布，到点自动公开）",
           "unlisted（不公开列出，仅凭链接可见）",
           "private（私享草稿，仅自己可见）",
       ],
       index=0,
   )
-  privacy_status = privacy_choice.split("（")[0]
+  raw_mode = privacy_choice.split("（")[0]
 
-  made_for_kids = st.checkbox(
-      "是否为儿童专属内容（Made for Kids）", value=False
-  )
-  st.success(
-      "保持默认的 **public（立即公开发布）**，点击下方按钮后，"
-      "标题、简介、标签、封面图和公开状态将一次性全部推送到位，无需再打开"
-      " YouTube 工作室！"
-  )
+  publish_at_iso = None
+  if raw_mode == "schedule":
+    privacy_status = "private"
+    local_tz = datetime.timezone(datetime.timedelta(hours=-5))  # 美东时间 EST
+    now_local = datetime.datetime.now(local_tz)
+    default_dt = now_local + datetime.timedelta(hours=1)
 
-# ==============================================================================
-# 📤 5. 一键全自动发布到 YouTube
-# ==============================================================================
-if st.button(
-    "🚀 一键全自动发布到 YouTube（含封面与公开设置）",
-    type="primary",
-    disabled=(final_mp4_path is None),
-    use_container_width=True,
-):
-  if "youtube_token" not in st.secrets:
-    st.error(
-        "未检测到 youtube_token，请先在 Streamlit 后台 Settings -> Secrets"
-        " 中配置！"
-    )
-  elif not final_mp4_path or not os.path.exists(final_mp4_path):
-    st.error("找不到最终成片文件，请返回第 4 页重新合成。")
+    sc1, sc2 = st.columns(2)
+    with sc1:
+      sch_date = st.date_input("YT 发布日期", value=default_dt.date())
+    with sc2:
+      sch_time = st.time_input(
+          "YT 发布时间（美东 EST）",
+          value=default_dt.time().replace(second=0, microsecond=0),
+      )
+
+    scheduled_dt = datetime.datetime.combine(sch_date, sch_time, tzinfo=local_tz)
+    if scheduled_dt <= now_local + datetime.timedelta(minutes=5):
+      st.warning("⚠️ 定时时间必须晚于当前时间至少 5~15 分钟！")
+    else:
+      publish_at_iso = scheduled_dt.isoformat()
+      st.info(f"⏰ YT 定时：{publish_at_iso}")
   else:
-    with st.spinner("正在上传视频并自动配置封面与公开状态，请勿关闭页面..."):
-      try:
-        token_info = json.loads(st.secrets["youtube_token"])
-        creds = UserCredentials.from_authorized_user_info(token_info)
-        if creds.expired and creds.refresh_token:
-          creds.refresh(Request())
+    privacy_status = raw_mode
 
-        youtube = build("youtube", "v3", credentials=creds)
+  made_for_kids = st.checkbox("是否为儿童专属内容（Made for Kids）", value=False)
 
-        # 1. 上传视频并直接应用 public / unlisted / private
-        request_body = {
-            "snippet": {
-                "title": video_title.strip() or "未命名视频",
-                "description": video_desc.strip(),
-                "tags": [
-                    t.strip() for t in video_tags.split(",") if t.strip()
-                ],
-                "categoryId": "22",
-            },
-            "status": {
-                "privacyStatus": privacy_status,
-                "selfDeclaredMadeForKids": made_for_kids,
-            },
-        }
+  if st.button(
+      "🚀 一键发布到 YouTube",
+      type="primary",
+      disabled=(final_mp4_path is None),
+      use_container_width=True,
+  ):
+    if "youtube_token" not in st.secrets:
+      st.error("未检测到 youtube_token，请先在 Streamlit Secrets 中配置！")
+    elif not final_mp4_path or not os.path.exists(final_mp4_path):
+      st.error("找不到最终成片文件，请返回第 4 页重新合成。")
+    elif raw_mode == "schedule" and not publish_at_iso:
+      st.error("请先选择一个有效的定时发布时间！")
+    else:
+      with st.spinner("正在推送至 YouTube..."):
+        try:
+          token_info = json.loads(st.secrets["youtube_token"])
+          creds = UserCredentials.from_authorized_user_info(token_info)
+          if creds.expired and creds.refresh_token:
+            creds.refresh(Request())
 
-        media = MediaFileUpload(
-            final_mp4_path, chunksize=-1, resumable=True, mimetype="video/mp4"
-        )
-        request = youtube.videos().insert(
-            part="snippet,status", body=request_body, media_body=media
-        )
-        response = request.execute()
-        video_id = response["id"]
+          youtube = build("youtube", "v3", credentials=creds)
+          status_dict = {
+              "privacyStatus": privacy_status,
+              "selfDeclaredMadeForKids": made_for_kids,
+          }
+          if publish_at_iso:
+            status_dict["publishAt"] = publish_at_iso
 
-        # 2. 自动上传封面图
-        thumb_msg = "未设置自定义封面"
-        final_thumb_path = None
-        if thumb_mode == "自定义截取成片某一秒（推荐）":
-          final_thumb_path = extract_auto_thumbnail(final_mp4_path, thumb_sec)
-        elif thumb_mode == "手动上传封面图片" and custom_thumb_file:
-          ext = ".png" if custom_thumb_file.name.lower().endswith(".png") else ".jpg"
-          final_thumb_path = os.path.join(
-              tempfile.gettempdir(), f"poster_custom_thumb{ext}"
+          request_body = {
+              "snippet": {
+                  "title": video_title.strip() or "未命名视频",
+                  "description": video_desc.strip(),
+                  "tags": [
+                      t.strip() for t in video_tags.split(",") if t.strip()
+                  ],
+                  "categoryId": "22",
+              },
+              "status": status_dict,
+          }
+
+          media = MediaFileUpload(
+              final_mp4_path, chunksize=-1, resumable=True, mimetype="video/mp4"
           )
-          with open(final_thumb_path, "wb") as f:
-            f.write(custom_thumb_file.getbuffer())
+          response = (
+              youtube.videos()
+              .insert(part="snippet,status", body=request_body, media_body=media)
+              .execute()
+          )
+          video_id = response["id"]
 
-        if final_thumb_path and os.path.exists(final_thumb_path):
-          try:
-            mime_t = (
-                "image/png"
-                if final_thumb_path.endswith(".png")
-                else "image/jpeg"
-            )
-            youtube.thumbnails().set(
-                videoId=video_id,
-                media_body=MediaFileUpload(final_thumb_path, mimetype=mime_t),
-            ).execute()
-            thumb_msg = "✅ 封面已自动上传并应用"
-          except Exception as te:
-            thumb_msg = f"⚠️ 视频已发布，但封面设置失败（{te}）"
+          thumb_msg = "未设置封面"
+          final_thumb = prepare_final_thumbnail_path()
+          if final_thumb and os.path.exists(final_thumb):
+            try:
+              mime_t = (
+                  "image/png" if final_thumb.endswith(".png") else "image/jpeg"
+              )
+              youtube.thumbnails().set(
+                  videoId=video_id,
+                  media_body=MediaFileUpload(final_thumb, mimetype=mime_t),
+              ).execute()
+              thumb_msg = "✅ 封面已同步"
+            except Exception as te:
+              thumb_msg = f"⚠️ 封面设置失败({te})"
 
-        st.balloons()
-        st.success(
-            f"🎉 一键发布成功！当前状态：**{privacy_status}** ｜ {thumb_msg}"
-        )
-        st.markdown(
-            f"📺 **[点击直接观看公开视频](https://youtu.be/{video_id})** ｜ "
-            f"⚙️ **[YouTube Studio 后台](https://studio.youtube.com/video/{video_id}/edit)**"
-        )
-      except Exception as e:
-        st.error(f"YouTube 发布失败：{e}")
+          st.balloons()
+          st.success(f"🎉 YouTube 发布成功！{thumb_msg}")
+          st.markdown(
+              f"📺 **[观看视频](https://youtu.be/{video_id})** ｜ "
+              f"⚙️ **[Studio 后台](https://studio.youtube.com/video/{video_id}/edit)**"
+          )
+        except Exception as e:
+          st.error(f"YouTube 发布失败：{e}")
+
+# -------------------- 右侧：Bilibili 发布区 --------------------
+with bili_col:
+  st.markdown("### 🅱️ Bilibili（B站）同步发布")
+  bili_tid = st.selectbox(
+      "选择 B站投稿分区",
+      options=list(BILI_ZONES.keys()),
+      format_func=lambda k: BILI_ZONES[k],
+      index=0,
+  )
+  bili_pub_mode = st.selectbox(
+      "B站发布方式",
+      ["立即发布（审核通过后自动公开）", "定时发布（需晚于当前 2 小时以上）"],
+      index=0,
+  )
+  bili_dtime = None
+  if "定时发布" in bili_pub_mode:
+    bj_tz = datetime.timezone(datetime.timedelta(hours=8))  # B站服务器使用北京时间
+    now_bj = datetime.datetime.now(bj_tz)
+    def_bj = now_bj + datetime.timedelta(hours=3)
+    bc1, bc2 = st.columns(2)
+    with bc1:
+      b_date = st.date_input("B站发布日期（北京时间）", value=def_bj.date())
+    with bc2:
+      b_time = st.time_input(
+          "B站发布时间（北京时间）",
+          value=def_bj.time().replace(second=0, microsecond=0),
+      )
+    b_dt = datetime.datetime.combine(b_date, b_time, tzinfo=bj_tz)
+    if b_dt <= now_bj + datetime.timedelta(hours=2):
+      st.warning("⚠️ B站规定定时发布必须晚于当前北京时间至少 2 小时！")
+    else:
+      bili_dtime = int(b_dt.timestamp())
+      st.info(f"⏰ B站定时（北京时间）：{b_dt.strftime('%Y-%m-%d %H:%M')}")
+
+  bili_reprint = st.checkbox("声明为原创投稿（取消勾选则为转载）", value=True)
+
+  async def _upload_to_bilibili_async(
+      mp4_file: str,
+      cover_file: str | None,
+      title: str,
+      desc: str,
+      tags_list: list[str],
+      tid: int,
+      dtime_ts: int | None,
+      is_original: bool,
+  ):
+    cred = BiliCredential(
+        sessdata=get_config(["BILI_SESSDATA"]),
+        bili_jct=get_config(["BILI_JCT"]),
+        buvid3=get_config(["BILI_BUVID3"]),
+    )
+    # 若无封面则必须传一张默认图，B站接口强制要求封面参数
+    if not cover_file or not os.path.exists(cover_file):
+      cover_file = extract_auto_thumbnail(mp4_file, 1.0)
+    if not cover_file:
+      raise RuntimeError("B站投稿必须包含封面图，请开启自动截取或上传封面。")
+
+    meta = video_uploader.VideoMeta(
+        tid=tid,
+        title=title[:80],
+        desc=desc[:2000],
+        cover=cover_file,
+        tags=tags_list[:10] if tags_list else ["科普", "短视频"],
+        copyright=1 if is_original else 2,
+        source="" if is_original else "网络",
+        dtime=dtime_ts,
+    )
+    page = video_uploader.VideoUploaderPage(
+        path=mp4_file,
+        title=title[:80],
+        description=desc[:2000],
+    )
+    uploader = video_uploader.VideoUploader([page], meta, cred)
+    return await uploader.start()
+
+  if st.button(
+      "🚀 同步发布到 Bilibili",
+      type="secondary",
+      disabled=(final_mp4_path is None),
+      use_container_width=True,
+  ):
+    if not get_config(["BILI_SESSDATA"]) or not get_config(["BILI_JCT"]):
+      st.error(
+          "未检测到 B站凭证！请在 Secrets 中配置 BILI_SESSDATA、BILI_JCT 和"
+          " BILI_BUVID3。"
+      )
+    elif not final_mp4_path or not os.path.exists(final_mp4_path):
+      st.error("找不到最终成片文件，请返回第 4 页重新合成。")
+    elif "定时发布" in bili_pub_mode and not bili_dtime:
+      st.error("请先选择一个晚于当前北京时间 2 小时以上的发布时间！")
+    else:
+      with st.spinner("正在分片上传视频并投稿至 Bilibili，请稍候..."):
+        try:
+          clean_tags = [t.strip() for t in video_tags.split(",") if t.strip()]
+          cover_path = prepare_final_thumbnail_path()
+          res = asyncio.run(
+              _upload_to_bilibili_async(
+                  mp4_file=final_mp4_path,
+                  cover_file=cover_path,
+                  title=video_title.strip() or "自动生成科普短视频",
+                  desc=video_desc.strip(),
+                  tags_list=clean_tags,
+                  tid=bili_tid,
+                  dtime_ts=bili_dtime,
+                  is_original=bili_reprint,
+              )
+          )
+          bvid = res.get("bvid", "")
+          st.balloons()
+          st.success(f"🎉 Bilibili 投稿成功！BV号：`{bvid}`")
+          st.markdown(
+              f"📺 **[前往 B站创作中心查看稿件](https://member.bilibili.com/platform/upload-manager/article)**"
+          )
+        except Exception as be:
+          st.error(f"Bilibili 投稿失败：{be}")

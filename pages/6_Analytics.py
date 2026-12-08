@@ -356,5 +356,4 @@ with tab_bili:
           },
       )
     else:
-      st.info(
-          "当前
+      st.info("当前账号下暂无已公开投稿视频。")

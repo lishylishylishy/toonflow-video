@@ -1364,7 +1364,8 @@ def render_full_video(
                     in_idx += 1
 
             filter_parts.append(
-                f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+                f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,"
+                f"alimiter=limit=0.95,aresample=44100,asetpts=PTS-STARTPTS,apad,atrim=end_sample={exact_samples}[aout]"
             )
 
             mixed_audio_path = os.path.join(tmpdir, f"mixed_{i}.wav")
@@ -1372,7 +1373,6 @@ def render_full_video(
                 "ffmpeg", "-y", *audio_inputs,
                 "-filter_complex", ";".join(filter_parts),
                 "-map", "[aout]",
-                "-af", f"aresample=44100,asetpts=PTS-STARTPTS,apad,atrim=end_sample={exact_samples}",
                 "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le",
                 mixed_audio_path,
             ])

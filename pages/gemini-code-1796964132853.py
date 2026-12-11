@@ -2246,9 +2246,10 @@ def _build_ready_scenes(records: list[dict], caches: dict, voice_mode: str):
         visual_bytes = _extract_binary(visual_item, ("preview_bytes", "bytes", "data"))
 
         bg_prompt = str(row.get("背景提示词", "") or "").strip()
-        is_dark_grid = (bg_prompt.lower() == "dark_grid") or (meta_item.get("source") == "dark_grid")
+        # 只有表格里明确填写 dark_grid 时才视为暗色网格；空提示词不能被缓存里的 source="dark_grid" 劫持
+        is_dark_grid = (bg_prompt.lower() == "dark_grid")
 
-        # 【修改3】当前镜头缺失背景素材时，自动沿用上一个有效片段的背景素材
+        # 当前镜头没有自带视频/图片，且表格未指定 dark_grid 时，逐级沿用上一个有效镜头（含上一镜继承来的背景）
         bg_inherited_from = None
         if not video_bytes and not raw_bg_bytes and not is_dark_grid:
             if last_valid_bg_video or last_valid_bg_image or last_valid_is_dark_grid:
@@ -2281,7 +2282,7 @@ def _build_ready_scenes(records: list[dict], caches: dict, voice_mode: str):
             if visual_bytes:
                 problems.append("检测到静态合成预览图，但缺少底层干净背景图，已拒绝直接使用预览图")
 
-        # 更新“上一个有效片段背景”，供再后续缺失背景的镜头沿用
+        # 更新“上一个有效片段背景”，如果当前镜是沿用来的，last_valid_* 会原封不动传给再下一个空背景镜头
         if bg_media_kind in ("video", "gif", "image", "dark_grid"):
             last_valid_bg_video = video_bytes if bg_media_kind in ("video", "gif") else None
             last_valid_bg_image = raw_bg_bytes if bg_media_kind == "image" else None

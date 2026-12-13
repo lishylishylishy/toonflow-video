@@ -1384,12 +1384,20 @@ def render_full_video(
 
             bg_motion_bytes = sc.get("bg_motion_bytes") or sc.get("px_video_bytes")
             bg_motion_kind = sc.get("bg_media_kind", "video")
+            has_valid_video_stream = False
             if bg_motion_bytes:
                 bg_ext = _media_suffix(bg_motion_bytes, bg_motion_kind)
                 raw_vid_path = os.path.join(tmpdir, f"bg_motion_{i}{bg_ext}")
                 if not os.path.exists(raw_vid_path):
                     with open(raw_vid_path, "wb") as f:
                         f.write(bg_motion_bytes)
+                v_probe = subprocess.run(
+                    ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", raw_vid_path],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                has_valid_video_stream = (v_probe.returncode == 0 and "video" in (v_probe.stdout or ""))
+
+            if has_valid_video_stream:
                 if bg_motion_kind == "gif":
                     vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 else:
@@ -1408,9 +1416,16 @@ def render_full_video(
                 )
             else:
                 bg_img_path = os.path.join(tmpdir, f"bg_{i}.jpg")
-                if sc.get("raw_bg_bytes"):
-                    raw_im = Image.open(BytesIO(sc["raw_bg_bytes"])).convert("RGB")
-                    im = ImageOps.fit(raw_im, (w, h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+                fallback_img = None
+                for cand_bytes in (sc.get("raw_bg_bytes"), bg_motion_bytes):
+                    if cand_bytes:
+                        try:
+                            fallback_img = Image.open(BytesIO(cand_bytes)).convert("RGB")
+                            break
+                        except Exception:
+                            pass
+                if fallback_img is not None:
+                    im = ImageOps.fit(fallback_img, (w, h), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
                     im.save(bg_img_path, format="JPEG", quality=96)
                 else:
                     im = Image.new("RGB", (w, h), (15, 20, 28))
@@ -1604,6 +1619,8 @@ def render_full_video(
                     "本镜未通过校验，已停止拼接；旧成片不会被覆盖。"
                 )
             del fg_layers
+            for _tmp_k in ("raw_bg_bytes", "px_video_bytes", "bg_motion_bytes", "voice_bytes", "sfx_bytes", "frame_video_bytes"):
+                sc[_tmp_k] = None
             gc.collect()
 
             clip_paths.append(clip_out)
@@ -2698,7 +2715,12 @@ with bgm_c2:
 
 # 4. 开始一键合成视频
 all_ready = ready_count == len(scenes) and len(scenes) > 0
+
+if _store.get("last_render_error"):
+    st.error(_store["last_render_error"])
+
 if st.button("🚀 一键合成完整视频成片", type="primary", disabled=not all_ready, width="stretch"):
+    _store["last_render_error"] = None
     progress_bar = st.progress(0.0)
     status_box = st.empty()
     bgm_bytes = bgm_file.getvalue() if bgm_file else None
@@ -2719,6 +2741,7 @@ if st.button("🚀 一键合成完整视频成片", type="primary", disabled=not
         old_preview = _store.get("final_rendered_preview")
         _store["final_rendered_mp4"] = final_mp4_path
         _store["final_rendered_preview"] = st.session_state.get("_p4_last_render_preview") or final_mp4_path
+        _store["last_render_error"] = None
         for stale_path in {old_mp4, old_preview}:
             if (
                 isinstance(stale_path, str)
@@ -2731,7 +2754,10 @@ if st.button("🚀 一键合成完整视频成片", type="primary", disabled=not
                     pass
         status_box.success("视频合成成功，高清母带与网页预览均已通过时长校验。")
     except Exception as e:
-        status_box.error(f"合成中断（已保留旧成片，未被损坏文件覆盖）：{e}")
+        err_msg = f"合成中断（已保留旧成片，未被损坏文件覆盖）：{e}"
+        _store["last_render_error"] = err_msg
+        status_box.error(err_msg)
+```[cite: 3]
 
 # 5. 成片预览与下载
 final_video_path = _store.get("final_rendered_mp4")

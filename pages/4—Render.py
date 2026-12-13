@@ -2757,7 +2757,6 @@ if st.button("🚀 一键合成完整视频成片", type="primary", disabled=not
         err_msg = f"合成中断（已保留旧成片，未被损坏文件覆盖）：{e}"
         _store["last_render_error"] = err_msg
         status_box.error(err_msg)
-```[cite: 3]
 
 # 5. 成片预览与下载
 final_video_path = _store.get("final_rendered_mp4")

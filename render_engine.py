@@ -151,22 +151,57 @@ def _norm_seq_id(row: dict, fallback_idx: int) -> str:
     raw = _normalize_seq_value(row.get("序号", ""))
     return raw or str(fallback_idx + 1)
 
+def _item_matched_seqs(val: dict) -> list[str]:
+    if not isinstance(val, dict):
+        return []
+    seqs = []
+    if val.get("seq") is not None and str(val.get("seq")).strip():
+        seqs.append(_normalize_seq_value(val.get("seq")))
+    for s in val.get("scene_seqs") or []:
+        ns = _normalize_seq_value(s)
+        if ns and ns not in seqs:
+            seqs.append(ns)
+    if not seqs and isinstance(val.get("segments"), list):
+        for seg in val["segments"]:
+            if isinstance(seg, dict) and seg.get("seq") is not None:
+                ns = _normalize_seq_value(seg.get("seq"))
+                if ns and ns not in seqs:
+                    seqs.append(ns)
+    return seqs
+
 
 def _index_cache_item(cache: dict, idx: int, seq: str | None = None):
     if not isinstance(cache, dict):
         return None
-    if seq:
-        norm_s = _normalize_seq_value(seq)
-        if norm_s:
-            for key in (f"seq:{norm_s}", f"scene:{norm_s}", norm_s):
-                if key in cache:
-                    return cache[key]
-            for val in cache.values():
-                if isinstance(val, dict) and _normalize_seq_value(val.get("seq", "")) == norm_s:
-                    return val
+    norm_s = _normalize_seq_value(seq) if seq else ""
+    if norm_s:
+        for key in (f"seq:{norm_s}", f"scene:{norm_s}", norm_s):
+            if key in cache:
+                return cache[key]
+        # 优先匹配只绑定了当前单镜序号的条目
+        for val in cache.values():
+            if not isinstance(val, dict):
+                continue
+            item_seqs = _item_matched_seqs(val)
+            if len(item_seqs) == 1 and item_seqs[0] == norm_s:
+                return val
+        # 其次匹配包含当前序号的分组/合并条目
+        for val in cache.values():
+            if not isinstance(val, dict):
+                continue
+            item_seqs = _item_matched_seqs(val)
+            if norm_s in item_seqs:
+                return val
+
+    # 仅在缓存条目本身没有记录任何序号（或序号与当前镜一致）时，才允许按数字行号回退
     for key in (idx, str(idx)):
         if key in cache:
-            return cache[key]
+            cand = cache[key]
+            if isinstance(cand, dict) and norm_s:
+                cand_seqs = _item_matched_seqs(cand)
+                if cand_seqs and norm_s not in cand_seqs:
+                    continue
+            return cand
     return None
 
 
@@ -2199,21 +2234,28 @@ def build_ready_scenes(records: list[dict], caches: dict, voice_mode: str = "aut
                 duration = seg["duration"]
                 voice_kind = f"合并配音（{voice_start:.2f}s–{voice_start + duration:.2f}s）"
         else:
-            v_item = _cache_item(audio_cache, cache_idx, seq)
+            v_item = _cache_item(voice_cache, cache_idx, seq)
             if v_item is None:
-                v_item = _cache_item(voice_cache, cache_idx, seq)
+                v_item = _cache_item(audio_cache, cache_idx, seq)
 
             merged_item = None
-            for cache_obj in (audio_cache, voice_cache):
-                if not isinstance(cache_obj, dict):
-                    continue
-                for key in (f"seq:{seq}", f"scene:{seq}", seq, idx, str(idx), "__merged__", "merged", "all", "__all__"):
-                    candidate = cache_obj.get(key)
-                    if isinstance(candidate, dict) and candidate.get("is_merged"):
-                        merged_item = candidate
+            if isinstance(v_item, dict):
+                v_seqs = _item_matched_seqs(v_item)
+                if v_item.get("is_merged") or len(v_seqs) > 1:
+                    merged_item = v_item
+            if merged_item is None:
+                for cache_obj in (audio_cache, voice_cache):
+                    if not isinstance(cache_obj, dict):
+                        continue
+                    for candidate in cache_obj.values():
+                        if not isinstance(candidate, dict):
+                            continue
+                        c_seqs = _item_matched_seqs(candidate)
+                        if (candidate.get("is_merged") or len(c_seqs) > 1) and seq in c_seqs:
+                            merged_item = candidate
+                            break
+                    if merged_item:
                         break
-                if merged_item:
-                    break
 
             if merged_item:
                 merged_bytes = _extract_binary(merged_item, ("bytes", "audio_bytes", "data"))

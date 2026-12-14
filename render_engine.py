@@ -2030,7 +2030,6 @@ def _find_character_asset(row):
             return c_file
     return None
 
-
 def build_ready_scenes(records: list[dict], caches: dict, voice_mode: str = "auto", with_thumbs: bool = True):
     bg_raw_cache = caches["bg_raw_cache"]
     px_video_cache = caches["px_video_cache"]

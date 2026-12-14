@@ -1109,36 +1109,8 @@ def render_full_video(
     status_box=None,
     make_preview: bool = False,
 ) -> tuple[str, float, str | None]:
-    """返回 (高清成片路径, 成片总时长, 轻量预览路径)。支持 CLI 无头模式（progress_bar/status_box 可为 None）。"""
+"""返回 (高清成片路径, 成片总时长, 轻量预览路径)。支持 CLI 无头模式（progress_bar/status_box 可为 None）。"""
     w, h = size
-    # === [核心锚定校准] 严格按片段序号排序，以表格「片段时长」重建绝对时间轴 ===
-    def _sort_key(sc_item):
-        s_val = _normalize_seq_value(sc_item.get("seq") or sc_item.get("row", {}).get("序号", ""))
-        try:
-            return (0, float(s_val))
-        except (TypeError, ValueError):
-            return (1, str(s_val))
-
-    scenes = sorted(scenes, key=_sort_key)
-    cursor_t = 0.0
-    cursor_f = 0
-    for idx_fix, sc_item in enumerate(scenes):
-        # 强制优先读取 Google 表格原始「片段时长」
-        sheet_raw_dur = _seconds_value(sc_item.get("row", {}).get("片段时长", ""))
-        base_dur = sheet_raw_dur if (sheet_raw_dur and sheet_raw_dur > 0) else float(sc_item.get("duration") or 3.0)
-        f_cnt = max(1, int(round(base_dur * fps)))
-        exact_d = f_cnt / float(fps)
-
-        sc_item["seq"] = _norm_seq_id(sc_item.get("row", {}), idx_fix)
-        sc_item["frame_count"] = f_cnt
-        sc_item["duration"] = exact_d
-        sc_item["timeline_start"] = cursor_t
-        sc_item["timeline_end"] = cursor_t + exact_d
-        sc_item["frame_start"] = cursor_f
-        sc_item["frame_end"] = cursor_f + f_cnt
-
-        cursor_t = sc_item["timeline_end"]
-        cursor_f = sc_item["frame_end"]
     fps = RENDER_FPS
 
     def _log(msg: str):

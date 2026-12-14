@@ -1,0 +1,56 @@
+name: Cloud Video Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: "Render Job ID"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  render-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install FFmpeg and system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Run headless video renderer
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python cli_render.py --job-id "${{ github.event.inputs.job_id }}" --output "final_${{ github.event.inputs.job_id }}.mp4"
+
+      - name: Publish rendered MP4 to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-render
+          name: Latest Rendered Video
+          prerelease: true
+          make_latest: "true"
+          files: |
+            final_${{ github.event.inputs.job_id }}.mp4
+            render_result.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

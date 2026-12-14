@@ -995,21 +995,39 @@ def format_srt_time(seconds: float) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d},{millis:03d}"
 
 
-def build_srt_content(scenes: list[dict]) -> str:
+def build_srt_content(scenes: list[dict]) -> str: #严格按片段序号锚定字幕时间轴
     srt_blocks = []
     sub_idx = 1
+
+    # 1. 严格按片段序号升序，并重新校验每个片段的绝对起止时间窗
+    def _seq_sort_key(sc_item):
+        s_val = _normalize_seq_value(sc_item.get("seq") or sc_item.get("row", {}).get("序号", ""))
+        try:
+            return (0, float(s_val))
+        except (TypeError, ValueError):
+            return (1, str(s_val))
+
+    ordered_scenes = sorted(scenes, key=_seq_sort_key)
     cursor_t = 0.0
 
-    for sc in scenes:
-        dur = float(sc["duration"])
+    for sc in ordered_scenes:
+        # 优先使用已锁定的精确帧时长（与画面/音轨完全一致）
+        if "frame_count" in sc and sc["frame_count"]:
+            scene_dur = int(sc["frame_count"]) / float(RENDER_FPS)
+        else:
+            sheet_dur = _seconds_value(sc.get("row", {}).get("片段时长", ""))
+            raw_dur = sheet_dur if (sheet_dur and sheet_dur > 0) else float(sc.get("duration") or 3.0)
+            scene_dur = max(1, int(round(raw_dur * RENDER_FPS))) / float(RENDER_FPS)
+
         scene_start = float(sc.get("timeline_start", cursor_t))
-        scene_end = float(sc.get("timeline_end", scene_start + dur))
-        subtitle_span = max(0.001, scene_end - scene_start)
-        text = sc["voice_text"].strip()
+        scene_end = scene_start + scene_dur
+        cursor_t = scene_end
+
+        text = str(sc.get("voice_text", "") or "").strip()
         if not text:
-            cursor_t = scene_end
             continue
 
+        # 2. 按标点拆句，单句超 18 字再对半拆分，全部限制在 [scene_start, scene_end] 内部
         raw_chunks = [c.strip() for c in re.split(r"[，。！？；：、,\.!\?;]+", text) if c.strip()]
         if not raw_chunks:
             raw_chunks = [text]
@@ -1023,22 +1041,20 @@ def build_srt_content(scenes: list[dict]) -> str:
                 chunks.append(ch[:mid])
                 chunks.append(ch[mid:])
 
+        # 3. 在当前片段 [scene_start, scene_end] 内按字数比例分配时间，末句死锁 scene_end
         total_chars = sum(len(c) for c in chunks) or 1
         local_t = scene_start
         for i, ch in enumerate(chunks):
-            seg_dur = subtitle_span * (len(ch) / total_chars)
+            seg_dur = scene_dur * (len(ch) / total_chars)
             end_t = scene_end if i == len(chunks) - 1 else (local_t + seg_dur)
-            srt_blocks.append(
-                f"{sub_idx}\n{format_srt_time(local_t)} --> {format_srt_time(end_t)}\n{ch}\n"
-            )
-            sub_idx += 1
+            if end_t > local_t + 0.01:
+                srt_blocks.append(
+                    f"{sub_idx}\n{format_srt_time(local_t)} --> {format_srt_time(end_t)}\n{ch}\n"
+                )
+                sub_idx += 1
             local_t = end_t
 
-        cursor_t = scene_end
-
     return "\n".join(srt_blocks)
-
-
 # ==============================================================================
 # 🎬 【FFmpeg 视频与多轨音频合成引擎（兼容 Streamlit UI 与 CLI 无头模式）】
 # ==============================================================================
@@ -1095,6 +1111,34 @@ def render_full_video(
 ) -> tuple[str, float, str | None]:
     """返回 (高清成片路径, 成片总时长, 轻量预览路径)。支持 CLI 无头模式（progress_bar/status_box 可为 None）。"""
     w, h = size
+    # === [核心锚定校准] 严格按片段序号排序，以表格「片段时长」重建绝对时间轴 ===
+    def _sort_key(sc_item):
+        s_val = _normalize_seq_value(sc_item.get("seq") or sc_item.get("row", {}).get("序号", ""))
+        try:
+            return (0, float(s_val))
+        except (TypeError, ValueError):
+            return (1, str(s_val))
+
+    scenes = sorted(scenes, key=_sort_key)
+    cursor_t = 0.0
+    cursor_f = 0
+    for idx_fix, sc_item in enumerate(scenes):
+        # 强制优先读取 Google 表格原始「片段时长」
+        sheet_raw_dur = _seconds_value(sc_item.get("row", {}).get("片段时长", ""))
+        base_dur = sheet_raw_dur if (sheet_raw_dur and sheet_raw_dur > 0) else float(sc_item.get("duration") or 3.0)
+        f_cnt = max(1, int(round(base_dur * fps)))
+        exact_d = f_cnt / float(fps)
+
+        sc_item["seq"] = _norm_seq_id(sc_item.get("row", {}), idx_fix)
+        sc_item["frame_count"] = f_cnt
+        sc_item["duration"] = exact_d
+        sc_item["timeline_start"] = cursor_t
+        sc_item["timeline_end"] = cursor_t + exact_d
+        sc_item["frame_start"] = cursor_f
+        sc_item["frame_end"] = cursor_f + f_cnt
+
+        cursor_t = sc_item["timeline_end"]
+        cursor_f = sc_item["frame_end"]
     fps = RENDER_FPS
 
     def _log(msg: str):
@@ -1106,6 +1150,33 @@ def render_full_video(
     def _prog(val: float):
         if progress_bar is not None:
             progress_bar.progress(min(1.0, max(0.0, val)))
+
+    def _sort_key(sc_item):
+        s_val = _normalize_seq_value(sc_item.get("seq") or sc_item.get("row", {}).get("序号", ""))
+        try:
+            return (0, float(s_val))
+        except (TypeError, ValueError):
+            return (1, str(s_val))
+
+    scenes = sorted(scenes, key=_sort_key)
+    cursor_t = 0.0
+    cursor_f = 0
+    for idx_fix, sc_item in enumerate(scenes):
+        sheet_raw_dur = _seconds_value(sc_item.get("row", {}).get("片段时长", ""))
+        base_dur = sheet_raw_dur if (sheet_raw_dur and sheet_raw_dur > 0) else float(sc_item.get("duration") or 3.0)
+        f_cnt = max(1, int(round(base_dur * fps)))
+        exact_d = f_cnt / float(fps)
+
+        sc_item["seq"] = _norm_seq_id(sc_item.get("row", {}), idx_fix)
+        sc_item["frame_count"] = f_cnt
+        sc_item["duration"] = exact_d
+        sc_item["timeline_start"] = cursor_t
+        sc_item["timeline_end"] = cursor_t + exact_d
+        sc_item["frame_start"] = cursor_f
+        sc_item["frame_end"] = cursor_f + f_cnt
+
+        cursor_t = sc_item["timeline_end"]
+        cursor_f = sc_item["frame_end"]
 
     with tempfile.TemporaryDirectory() as tmpdir:
         clip_paths = []
@@ -1246,18 +1317,16 @@ def render_full_video(
                 has_valid_video_stream = (v_probe.returncode == 0 and "video" in (v_probe.stdout or ""))
 
             if has_valid_video_stream:
+                video_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
                 if bg_motion_kind == "gif":
                     vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 else:
-                    vid_inputs.extend(["-stream_loop", "-1", "-fflags", "+genpts", "-i", raw_vid_path])
-                video_start = max(0.0, float(sc.get("bg_video_start", 0.0)))
-                video_trim = (
-                    f"trim=start={video_start:.6f},setpts=PTS-STARTPTS,"
-                    if bg_motion_kind == "video" and video_start > 0
-                    else ""
-                )
+                    if video_start > 0:
+                        vid_inputs.extend(["-ss", f"{video_start:.6f}", "-stream_loop", "-1", "-i", raw_vid_path])
+                    else:
+                        vid_inputs.extend(["-stream_loop", "-1", "-i", raw_vid_path])
                 vf_chains.append(
-                    f"[0:v]{video_trim}"
+                    f"[0:v]"
                     f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
                     f"crop={w}:{h},fps={fps},settb=AVTB,setpts=N/({fps}*TB),"
                     f"setsar=1,format=yuv420p[bg0]"

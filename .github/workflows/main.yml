@@ -1,0 +1,53 @@
+name: Cloud Video Render
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: 'Render Job ID from Streamlit'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout main repository
+        uses: actions/checkout@v4
+
+      - name: Checkout render job payload
+        uses: actions/checkout@v4
+        with:
+          ref: render-jobs
+          path: job_workspace
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install FFmpeg and dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run headless video rendering
+        run: |
+          python cli_render.py --job-dir "job_workspace/jobs/${{ inputs.job_id }}" --output "output_${{ inputs.job_id }}.mp4"
+
+      - name: Upload rendered video to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-render
+          name: Latest Rendered Video
+          files: output_${{ inputs.job_id }}.mp4
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

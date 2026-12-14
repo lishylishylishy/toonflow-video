@@ -1591,7 +1591,7 @@ def render_full_video(
                 "ffmpeg", "-y", *vid_inputs,
                 "-filter_complex", ";".join(vf_chains),
                 "-map", "[vout]", "-map", f"{audio_map_idx}:a",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-threads", "2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "17", "-threads", "1",
                 "-pix_fmt", "yuv420p", "-r", str(fps), "-vsync", "cfr", "-video_track_timescale", "90000",
                 "-frames:v", str(frame_count),
                 "-c:a", "copy",
@@ -1712,7 +1712,7 @@ def render_full_video(
             run_ffmpeg([
                 "ffmpeg", "-y", "-i", current_media,
                 "-vf", f"ass='{esc_ass}':fontsdir='{esc_fdir}'",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads", "2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-threads", "1",
                 "-vsync", "0",
                 "-c:a", "copy", final_mkv,
             ])
@@ -1781,7 +1781,7 @@ def render_full_video(
         run_ffmpeg([
             "ffmpeg", "-y", "-i", out_disk_path,
             "-vf", f"scale={PREVIEW_MAX_SIDE}:{PREVIEW_MAX_SIDE}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-threads", "1",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-threads", "1",
             "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", preview_path,
         ])
         preview_ok = os.path.isfile(preview_path) and os.path.getsize(preview_path) >= 1024

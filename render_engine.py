@@ -1109,7 +1109,7 @@ def render_full_video(
     status_box=None,
     make_preview: bool = False,
 ) -> tuple[str, float, str | None]:
-"""返回 (高清成片路径, 成片总时长, 轻量预览路径)。支持 CLI 无头模式（progress_bar/status_box 可为 None）。"""
+    """返回 (高清成片路径, 成片总时长, 轻量预览路径)。支持 CLI 无头模式（progress_bar/status_box 可为 None）。"""
     w, h = size
     fps = RENDER_FPS
 

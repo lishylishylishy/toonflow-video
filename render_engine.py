@@ -74,7 +74,7 @@ DEFAULT_KEN_BURNS = False                       # 是否默认开启背景图微
 NO_VOICE_MIN_DURATION_SEC = 3.0                 # 无配音分镜最短时长（秒）
 NO_VOICE_SECONDS_PER_CHAR = 0.28                # 无配音分镜：每个有效图表字符折算秒数
 PREVIEW_MAX_SIDE = 550                          # 网页预览最长边，降低 Streamlit 内存占用
-RENDER_FPS = 15                                 # 全片统一帧率；逐镜先定帧数，再直接拼接
+RENDER_FPS = 24                                 # 全片统一帧率；逐镜先定帧数，再直接拼接
 
 # 8. 标题文字效果配置
 TITLE_SHADOW_ENABLE = True                      # 总开关：是否开启标题文字阴影

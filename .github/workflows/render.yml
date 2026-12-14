@@ -40,7 +40,7 @@ jobs:
 
       - name: Run headless video rendering
         run: |
-          python cli_render.py --job-dir "job_workspace/jobs/${{ inputs.job_id }}" --output "output_${{ inputs.job_id }}.mp4"
+          python cli_render.py --job-id "${{ inputs.job_id }}" --output "output_${{ inputs.job_id }}.mp4"
 
       - name: Upload rendered video to GitHub Release
         uses: softprops/action-gh-release@v2

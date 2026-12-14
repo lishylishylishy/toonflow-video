@@ -477,12 +477,13 @@ def check_github_render_status(job_id: str | None = None) -> dict:
         rel_url = f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(GH_RELEASE_TAG)}"
         rel_data = json.loads(_gh_request(rel_url, token).decode("utf-8"))
         assets = rel_data.get("assets", [])
-        target_name = f"final_{job_id}.mp4" if job_id else None
-        for a in assets:
-            if target_name and a.get("name") == target_name:
-                asset_info = a
-                break
-        if asset_info is None:
+        if job_id:
+            target_names = (f"output_{job_id}.mp4", f"final_{job_id}.mp4")
+            for a in assets:
+                if a.get("name") in target_names:
+                    asset_info = a
+                    break
+        else:
             mp4_assets = [a for a in assets if a.get("name", "").endswith(".mp4")]
             if mp4_assets:
                 asset_info = max(mp4_assets, key=lambda x: x.get("updated_at", ""))
@@ -748,16 +749,23 @@ if refresh_clicked or active_job_id:
         # 若 Release 中已有成片且尚未同步到本地 _store，自动拉取并写入 _store["final_rendered_mp4"]
         if asset:
             asset_tag = f"{asset.get('name')}_{asset.get('updated_at')}"
-            if _store.get("gh_synced_job_id") != asset_tag or not (
-                isinstance(_store.get("final_rendered_mp4"), str) and os.path.isfile(_store["final_rendered_mp4"])
-            ):
-                with st.spinner("📥 检测到云端成片已就绪，正在同步到本地缓存供预览与 Poster 页面读取..."):
+            cur_mp4 = _store.get("final_rendered_mp4")
+            need_sync = (
+                _store.get("gh_synced_job_id") != asset_tag
+                or not (isinstance(cur_mp4, str) and os.path.isfile(cur_mp4))
+            )
+            if need_sync:
+                with st.spinner("📥 检测到新成片已就绪，正在下载并自动替换旧视频..."):
                     old_mp4 = _store.get("final_rendered_mp4")
                     old_preview = _store.get("final_rendered_preview")
                     local_mp4, local_preview = download_release_mp4_to_local(asset)
+
                     _store["final_rendered_mp4"] = local_mp4
                     _store["final_rendered_preview"] = local_preview
                     _store["gh_synced_job_id"] = asset_tag
+                    st.session_state["final_rendered_mp4"] = local_mp4
+                    st.session_state["final_rendered_preview"] = local_preview
+
                     for stale_path in {old_mp4, old_preview}:
                         if (
                             isinstance(stale_path, str)
@@ -768,6 +776,7 @@ if refresh_clicked or active_job_id:
                                 os.remove(stale_path)
                             except OSError:
                                 pass
+                    st.toast("✅ 新视频已自动替换旧成片，并同步至全局缓存！")
     except Exception as e:
         st.warning(f"查询云端状态提示：{e}")
 

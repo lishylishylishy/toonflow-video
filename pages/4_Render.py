@@ -708,90 +708,116 @@ if st.button("🚀 提交到 GitHub Actions 云端合成完整视频", type="pri
         )
         _store["gh_active_job_id"] = job_id
         _store["gh_synced_job_id"] = None
+        _store["gh_finished_job_id"] = None
         status_box.success(f"任务 `{job_id}` 已成功派发至 GitHub Actions！请点击下方「刷新云端渲染状态」查看进度。")
     except Exception as e:
         err_msg = f"云端任务派发失败：{e}"
         _store["last_render_error"] = err_msg
         status_box.error(err_msg)
 
-# 5. 云端渲染状态追踪 & 成片同步（自动写入 _store["final_rendered_mp4"]，保持 Poster 衔接）
+# 5. 云端渲染状态追踪 & 成片同步（局部刷新：仅渲染中每10秒检查，成功/失败或空闲时完全静止）
 st.divider()
 st.subheader("4. 云端渲染进度与最终成片")
 
-active_job_id = _store.get("gh_active_job_id")
-status_col1, status_col2 = st.columns([2.2, 1])
-with status_col1:
-    if active_job_id:
-        st.caption(f"当前追踪任务编号：`{active_job_id}`")
-    else:
-        st.caption("点击右侧按钮可随时拉取最近一次 GitHub Actions 云端渲染状态与成片。")
-with status_col2:
-    refresh_clicked = st.button("🔄 刷新云端渲染状态 / 拉取成片", width="stretch")
 
-if refresh_clicked or active_job_id:
-    try:
-        gh_state = check_github_render_status(active_job_id)
-        latest_run = gh_state.get("latest_run")
-        asset = gh_state.get("asset")
-        repo_name = gh_state.get("repo", "")
+def _is_job_actively_rendering() -> bool:
+    job_id = _store.get("gh_active_job_id")
+    if not job_id:
+        return False
+    # 如果已经标记该任务结束（成功同步或失败终止），停止自动刷新
+    if _store.get("gh_finished_job_id") == job_id:
+        return False
+    return True
 
-        if latest_run:
-            run_status = latest_run.get("status")
-            run_conclusion = latest_run.get("conclusion")
-            run_url = latest_run.get("html_url", "")
-            if run_status in ("queued", "in_progress", "waiting"):
-                st.info(f"⏳ GitHub Actions 正在云端渲染中（状态：`{run_status}`）... [查看后台实时日志]({run_url})")
-            elif run_status == "completed" and run_conclusion == "success":
-                st.success(f"✅ 云端渲染任务已完成！[查看 Actions 运行详情]({run_url})")
-            elif run_status == "completed":
-                st.error(f"❌ 云端渲染失败（结果：`{run_conclusion}`），请打开后台日志排查：[查看错误日志]({run_url})")
 
-        # 若 Release 中已有成片且尚未同步到本地 _store，自动拉取并写入 _store["final_rendered_mp4"]
-        if asset:
-            asset_tag = f"{asset.get('name')}_{asset.get('updated_at')}"
-            cur_mp4 = _store.get("final_rendered_mp4")
-            need_sync = (
-                _store.get("gh_synced_job_id") != asset_tag
-                or not (isinstance(cur_mp4, str) and os.path.isfile(cur_mp4))
+@st.fragment(run_every=10 if _is_job_actively_rendering() else None)
+def _render_cloud_status_panel():
+    active_job_id = _store.get("gh_active_job_id")
+    status_col1, status_col2 = st.columns([2.2, 1])
+    with status_col1:
+        if active_job_id:
+            st.caption(f"当前追踪任务编号：`{active_job_id}`")
+        else:
+            st.caption("点击右侧按钮可随时拉取最近一次 GitHub Actions 云端渲染状态与成片。")
+    with status_col2:
+        refresh_clicked = st.button("🔄 刷新云端渲染状态 / 拉取成片", width="stretch")
+
+    if refresh_clicked and active_job_id:
+        # 手动点击刷新时，允许重新检查当前任务
+        if _store.get("gh_finished_job_id") == active_job_id:
+            _store["gh_finished_job_id"] = None
+
+    if refresh_clicked or active_job_id:
+        try:
+            gh_state = check_github_render_status(active_job_id)
+            latest_run = gh_state.get("latest_run")
+            asset = gh_state.get("asset")
+
+            if latest_run:
+                run_status = latest_run.get("status")
+                run_conclusion = latest_run.get("conclusion")
+                run_url = latest_run.get("html_url", "")
+                if run_status in ("queued", "in_progress", "waiting"):
+                    st.info(f"⏳ GitHub Actions 正在云端渲染中（状态：`{run_status}`，每10秒自动检测）... [查看后台实时日志]({run_url})")
+                elif run_status == "completed" and run_conclusion == "success":
+                    st.success(f"✅ 云端渲染任务已完成！[查看 Actions 运行详情]({run_url})")
+                elif run_status == "completed":
+                    st.error(f"❌ 云端渲染失败（结果：`{run_conclusion}`），已停止自动刷新：[查看错误日志]({run_url})")
+                    if active_job_id:
+                        _store["gh_finished_job_id"] = active_job_id
+
+            if asset:
+                asset_tag = f"{asset.get('name')}_{asset.get('updated_at')}"
+                cur_mp4 = _store.get("final_rendered_mp4")
+                need_sync = (
+                    _store.get("gh_synced_job_id") != asset_tag
+                    or not (isinstance(cur_mp4, str) and os.path.isfile(cur_mp4))
+                )
+                if need_sync:
+                    with st.spinner("📥 检测到新成片已就绪，正在下载并自动替换旧视频..."):
+                        old_mp4 = _store.get("final_rendered_mp4")
+                        old_preview = _store.get("final_rendered_preview")
+                        local_mp4, local_preview = download_release_mp4_to_local(asset)
+
+                        _store["final_rendered_mp4"] = local_mp4
+                        _store["final_rendered_preview"] = local_preview
+                        _store["gh_synced_job_id"] = asset_tag
+                        st.session_state["final_rendered_mp4"] = local_mp4
+                        st.session_state["final_rendered_preview"] = local_preview
+
+                        for stale_path in {old_mp4, old_preview}:
+                            if (
+                                isinstance(stale_path, str)
+                                and stale_path not in {local_mp4, local_preview}
+                                and os.path.exists(stale_path)
+                            ):
+                                try:
+                                    os.remove(stale_path)
+                                except OSError:
+                                    pass
+                        st.toast("✅ 新视频已自动替换旧成片，并同步至全局缓存！")
+
+                # 新视频已下载并替换完成，标记任务终结以停止后续自动刷新
+                if active_job_id and str(asset.get("name", "")).startswith(f"output_{active_job_id}"):
+                    _store["gh_finished_job_id"] = active_job_id
+        except Exception as e:
+            st.warning(f"查询云端状态提示：{e}")
+
+    final_video_path = _store.get("final_rendered_mp4")
+    preview_video_path = _store.get("final_rendered_preview") or final_video_path
+    if isinstance(final_video_path, str) and os.path.isfile(final_video_path) and os.path.getsize(final_video_path) > 1024:
+        preview_target = preview_video_path if isinstance(preview_video_path, str) and os.path.isfile(preview_video_path) else final_video_path
+        st.caption("下方播放器使用轻量预览（节省浏览器内存）；下载按钮导出原始高清成片，且已同步至全局缓存供 Poster 页面调用。")
+        st.video(preview_target)
+        with open(final_video_path, "rb") as f_mp4:
+            st.download_button(
+                label="📥 下载最终高清 MP4 视频成片",
+                data=f_mp4,
+                file_name=f"AutoVideo_Final_{int(time.time())}.mp4",
+                mime="video/mp4",
+                type="primary",
+                width="stretch",
             )
-            if need_sync:
-                with st.spinner("📥 检测到新成片已就绪，正在下载并自动替换旧视频..."):
-                    old_mp4 = _store.get("final_rendered_mp4")
-                    old_preview = _store.get("final_rendered_preview")
-                    local_mp4, local_preview = download_release_mp4_to_local(asset)
 
-                    _store["final_rendered_mp4"] = local_mp4
-                    _store["final_rendered_preview"] = local_preview
-                    _store["gh_synced_job_id"] = asset_tag
-                    st.session_state["final_rendered_mp4"] = local_mp4
-                    st.session_state["final_rendered_preview"] = local_preview
 
-                    for stale_path in {old_mp4, old_preview}:
-                        if (
-                            isinstance(stale_path, str)
-                            and stale_path not in {local_mp4, local_preview}
-                            and os.path.exists(stale_path)
-                        ):
-                            try:
-                                os.remove(stale_path)
-                            except OSError:
-                                pass
-                    st.toast("✅ 新视频已自动替换旧成片，并同步至全局缓存！")
-    except Exception as e:
-        st.warning(f"查询云端状态提示：{e}")
-
-final_video_path = _store.get("final_rendered_mp4")
-preview_video_path = _store.get("final_rendered_preview") or final_video_path
-if isinstance(final_video_path, str) and os.path.isfile(final_video_path) and os.path.getsize(final_video_path) > 1024:
-    preview_target = preview_video_path if isinstance(preview_video_path, str) and os.path.isfile(preview_video_path) else final_video_path
-    st.caption("下方播放器使用轻量预览（节省浏览器内存）；下载按钮导出原始高清成片，且已同步至全局缓存供 Poster 页面调用。")
-    st.video(preview_target)
-    with open(final_video_path, "rb") as f_mp4:
-        st.download_button(
-            label="📥 下载最终高清 MP4 视频成片",
-            data=f_mp4,
-            file_name=f"AutoVideo_Final_{int(time.time())}.mp4",
-            mime="video/mp4",
-            type="primary",
-            width="stretch",
-        )
+_render_cloud_status_panel()

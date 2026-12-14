@@ -566,21 +566,7 @@ with top_c2:
         try:
             with st.spinner("正在读取 Google 表格 motion-Script 最新分镜..."):
                 sync_sheet_and_retag_caches()
-                temp_caches = _get_page_caches()
-                temp_scenes = build_ready_scenes(_store["script_data"], temp_caches, "auto", with_thumbs=False)
-                has_merged_voice = any(sc.get("voice_source_bytes") for sc in temp_scenes)
-                updated_rows = 0
-                if has_merged_voice:
-                    raw_records_no_dur = [{**r, "片段时长": ""} for r in _store["script_data"]]
-                    pure_merged_scenes = build_ready_scenes(raw_records_no_dur, temp_caches, "auto", with_thumbs=False)
-                    merged_only = [s for s in pure_merged_scenes if s.get("voice_source_bytes")]
-                    if merged_only:
-                        updated_rows = _sync_merged_durations_to_sheet(merged_only)
-                        sync_sheet_and_retag_caches()
-            if updated_rows > 0:
-                st.success(f"已抓取 {len(_store['script_data'])} 行分镜，并将 {updated_rows} 条合并配音时长同步写入表格「片段时长」列。")
-            else:
-                st.success(f"已抓取最新分镜，共 {len(_store['script_data'])} 行。")
+            st.success(f"已抓取最新分镜，共 {len(_store['script_data'])} 行（严格锚定表格「片段时长」与「序号」）。")
             st.rerun()
         except Exception as e:
             st.error(f"抓取或同步 Google 表格失败：{e}")
@@ -588,14 +574,6 @@ with top_c2:
 if not st.session_state.get("_p4_sheet_synced"):
     try:
         sync_sheet_and_retag_caches()
-        temp_caches = _get_page_caches()
-        temp_scenes = build_ready_scenes(_store["script_data"], temp_caches, "auto", with_thumbs=False)
-        if any(sc.get("voice_source_bytes") for sc in temp_scenes):
-            raw_records_no_dur = [{**r, "片段时长": ""} for r in _store["script_data"]]
-            pure_merged_scenes = build_ready_scenes(raw_records_no_dur, temp_caches, "auto", with_thumbs=False)
-            merged_only = [s for s in pure_merged_scenes if s.get("voice_source_bytes")]
-            if merged_only and _sync_merged_durations_to_sheet(merged_only) > 0:
-                sync_sheet_and_retag_caches()
     except Exception as e:
         st.warning(f"自动读取 Google 表格失败：{e}。请点击右上角“从 Google 表格抓取并匹配”。")
 
@@ -730,7 +708,7 @@ def _is_job_actively_rendering() -> bool:
     return True
 
 
-@st.fragment(run_every=10 if _is_job_actively_rendering() else None)
+@st.fragment(run_every=20 if _is_job_actively_rendering() else None)
 def _render_cloud_status_panel():
     active_job_id = _store.get("gh_active_job_id")
     status_col1, status_col2 = st.columns([2.2, 1])
@@ -799,8 +777,8 @@ def _render_cloud_status_panel():
 
                 # 新视频已下载并替换完成，标记任务终结以停止后续自动刷新
                 if active_job_id and str(asset.get("name", "")).startswith(f"output_{active_job_id}"):
-                    _store["gh_finished_job_id"] = active_job_id
-                    st.rerun()
+                  _store["gh_finished_job_id"] = active_job_id
+                  st.rerun(scope="app")
         except Exception as e:
             st.warning(f"查询云端状态提示：{e}")
 

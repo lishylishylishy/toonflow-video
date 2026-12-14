@@ -437,6 +437,8 @@ def update_segment_durations(group_items: list[dict], wav_bytes: bytes, tab_name
         # 单镜配音同时保存独立 voice_cache，Render 优先直接读取，无需切片。
         raw_idx = group_items[0]["raw_idx"]
         st.session_state["voice_cache"][raw_idx] = {
+            "seq": markers[0]["seq"],
+            "scene_seqs": [markers[0]["seq"]],
             "bytes": wav_bytes,
             "duration": real_sec,
             "filename": safe_filename(f"片段{group_items[0]['seq']}_{group_items[0]['char']}.wav"),
@@ -849,6 +851,8 @@ with col_b:
                             it = ng["items"][0]
                             if it["raw_idx"] in rebuilt_voice:
                                 rebuilt_audio[g_i] = {
+                                    "seq": seq_norms[0],
+                                    "scene_seqs": [seq_norms[0]],
                                     "filename": ng["filename"],
                                     "bytes": rebuilt_voice[it["raw_idx"]]["bytes"],
                                 }

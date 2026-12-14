@@ -39,6 +39,9 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run headless video rendering
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
           python cli_render.py --job-id "${{ inputs.job_id }}" --output "output_${{ inputs.job_id }}.mp4"
 

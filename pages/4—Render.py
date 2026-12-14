@@ -2696,7 +2696,7 @@ c1, c2, c3, c4 = st.columns(4)
 with c1:
     res_choice = st.selectbox(
         "输出分辨率",
-        ["1920x1080 (16:9 横屏)", "1080x1920 (9:16 竖屏)", "1280x720 (720P 极速)"],
+        ["854x480 (480P 试看)", "1280x720 (720P 标准)", "1920x1080 (1080P 高清)"],
         key="p4_res_choice",
     )
     target_size = (1920, 1080) if "1920x1080" in res_choice else ((1080, 1920) if "1080x1920" in res_choice else (1280, 720))

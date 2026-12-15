@@ -499,25 +499,35 @@ with st.expander("展开特殊参数微调（B站分区、原创声明、儿童�
   with adv_c3:
     made_for_kids = st.checkbox("YouTube 设为儿童专属内容", value=False)
 
-
 # ==============================================================================
-# 🚀 6. 核心上传执行函数（含 VideoMeta 自动签名探测 & 历史记录保存）
+# 🚀 6. 核心上传执行函数（含错误事件捕获 & 统一状态存储）
 # ==============================================================================
-def append_publish_history(record: dict):
-  history = []
+def save_latest_publish_result(
+    platform: str, ok: bool, detail: str, url: str = ""
+):
+  latest = {}
   if os.path.exists(HISTORY_FILE):
     try:
       with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-        history = json.load(f)
+        latest = json.load(f)
+      if not isinstance(latest, dict):
+        latest = {}
     except Exception:
-      history = []
-  history.insert(0, record)
+      latest = {}
+  latest[platform] = {
+      "ok": ok,
+      "title": video_title.strip(),
+      "time": datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+      "detail": detail,
+      "url": url,
+  }
   with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-    json.dump(history[:30], f, ensure_ascii=False, indent=2)
+    json.dump(latest, f, ensure_ascii=False, indent=2)
 
 
 def execute_youtube_publish() -> tuple[bool, str]:
-  if "youtube_token" not in st.secrets:
+  yt_secret = get_config(["youtube_token", "YOUTUBE_TOKEN"])
+  if not yt_secret:
     return False, "未配置 youtube_token"
   if not final_mp4_path or not os.path.exists(final_mp4_path):
     return False, "找不到第 4 页成片"
@@ -526,7 +536,9 @@ def execute_youtube_publish() -> tuple[bool, str]:
   if yt_sch_bj_dt and yt_sch_bj_dt <= now_bj + datetime.timedelta(minutes=15):
     return False, "YouTube 定时时间必须晚于当前北京时间至少 15 分钟"
 
-  token_info = json.loads(st.secrets["youtube_token"])
+  token_info = (
+      json.loads(yt_secret) if isinstance(yt_secret, str) else dict(yt_secret)
+  )
   creds = UserCredentials.from_authorized_user_info(token_info)
   if creds.expired and creds.refresh_token:
     creds.refresh(Request())
@@ -550,9 +562,13 @@ def execute_youtube_publish() -> tuple[bool, str]:
   }
 
   import socket
+
   socket.setdefaulttimeout(60)
   media = MediaFileUpload(
-      final_mp4_path, chunksize=5 * 1024 * 1024, resumable=True, mimetype="video/mp4"
+      final_mp4_path,
+      chunksize=5 * 1024 * 1024,
+      resumable=True,
+      mimetype="video/mp4",
   )
   response = (
       youtube.videos()
@@ -572,27 +588,37 @@ def execute_youtube_publish() -> tuple[bool, str]:
     except Exception:
       pass
 
-  append_publish_history({
-      "platform": "YouTube",
-      "id": video_id,
-      "title": video_title.strip(),
-      "time": datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M"),
-      "url": f"https://youtu.be/{video_id}",
-  })
   return True, video_id
 
 
 async def _bili_async_worker(cover_file: str, dtime_ts: int | None):
+  sessdata = str(
+      get_config(["BILI_SESSDATA", "bili_sessdata", "SESSDATA"])
+  ).strip()
+  bili_jct = str(get_config(["BILI_JCT", "bili_jct"])).strip()
+  buvid3 = str(get_config(["BILI_BUVID3", "bili_buvid3"])).strip()
+
   cred = BiliCredential(
-      sessdata=get_config(["BILI_SESSDATA"]),
-      bili_jct=get_config(["BILI_JCT"]),
-      buvid3=get_config(["BILI_BUVID3"]),
+      sessdata=sessdata,
+      bili_jct=bili_jct,
+      buvid3=buvid3,
   )
+
+  # 1. 前置校验 Cookie 是否有效
+  try:
+    is_valid = await cred.check_valid()
+  except Exception as e:
+    raise RuntimeError(f"Cookie 校验请求异常：{e}")
+  if not is_valid:
+    raise RuntimeError(
+        "B站 Cookie 已失效或未正确读取（请确认从 www.bilibili.com 复制了最新的"
+        " SESSDATA / bili_jct / buvid3，且无多余引号或空格）"
+    )
+
   clean_tags = [t.strip() for t in video_tags.split(",") if t.strip()]
   title_str = (video_title.strip() or "自动生成科普短视频")[:80]
   desc_str = video_desc.strip()[:2000]
 
-  # 自动探测当前服务器安装的 bilibili-api-python 的 VideoMeta 真实参数名
   sig_params = inspect.signature(video_uploader.VideoMeta.__init__).parameters
   meta_kwargs = {
       "tid": bili_tid,
@@ -622,12 +648,35 @@ async def _bili_async_worker(cover_file: str, dtime_ts: int | None):
       description=desc_str,
   )
   uploader = video_uploader.VideoUploader([page], meta, cred)
-  return await uploader.start()
+
+  # 2. 捕获 bilibili-api 内部吞掉的真实失败原因
+  failed_logs = []
+
+  @uploader.on("FAILED")
+  async def on_failed(data):
+    failed_logs.append(str(data))
+
+  res = await uploader.start()
+  if not res:
+    err_msg = (
+        " | ".join(failed_logs)
+        if failed_logs
+        else "B站上传接口返回为空（可能是账号触发安全风控/滑块验证，或上传线路异常）"
+    )
+    raise RuntimeError(err_msg)
+  return res
 
 
 def execute_bilibili_publish() -> tuple[bool, str]:
-  if not get_config(["BILI_SESSDATA"]) or not get_config(["BILI_JCT"]):
-    return False, "未配置 BILI_SESSDATA / BILI_JCT"
+  sessdata = str(
+      get_config(["BILI_SESSDATA", "bili_sessdata", "SESSDATA"])
+  ).strip()
+  bili_jct = str(get_config(["BILI_JCT", "bili_jct"])).strip()
+  if not sessdata or not bili_jct:
+    return (
+        False,
+        "未在 Secrets 中检测到 BILI_SESSDATA 或 BILI_JCT（请检查键名拼写）",
+    )
   if not final_mp4_path or not os.path.exists(final_mp4_path):
     return False, "找不到第 4 页成片"
 
@@ -645,47 +694,26 @@ def execute_bilibili_publish() -> tuple[bool, str]:
     return False, "无法生成封面图"
 
   try:
-    res = asyncio.run(asyncio.wait_for(_bili_async_worker(cover_path, dtime_ts), timeout=90))
+    res = asyncio.run(
+        asyncio.wait_for(_bili_async_worker(cover_path, dtime_ts), timeout=90)
+    )
   except asyncio.TimeoutError:
-    return False, "B站上传超时（超过 90 秒无响应，可能是海外服务器连 B站上传节点受阻，或 B站 Cookie 失效触发了人机验证）"
+    return False, "B站上传超时（超过 90 秒无响应，可能上传节点受阻）"
 
-  bvid = res.get("bvid", "")
+  if isinstance(res, dict):
+    bvid = res.get("bvid") or res.get("data", {}).get("bvid", "")
+  else:
+    bvid = getattr(res, "bvid", "")
+
   if not bvid:
-    return False, f"B站接口未返回 BV 号（可能 Cookie 已过期或触发验证），原始返回：{res}"
+    return False, f"B站接口未返回 BV 号，原始返回：{res}"
 
-  append_publish_history({
-      "platform": "Bilibili",
-      "id": bvid,
-      "title": video_title.strip(),
-      "time": datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M"),
-      "url": f"https://www.bilibili.com/video/{bvid}",
-  })
   return True, bvid
+
 
 # ==============================================================================
 # 🎯 7. 一键双平台总发布按钮 & 单平台独立按钮（仅展示本次最新发布结果）
 # ==============================================================================
-def save_latest_publish_result(platform: str, ok: bool, detail: str, url: str = ""):
-  latest = {}
-  if os.path.exists(HISTORY_FILE):
-    try:
-      with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-        latest = json.load(f)
-      if not isinstance(latest, dict):
-        latest = {}
-    except Exception:
-      latest = {}
-  latest[platform] = {
-      "ok": ok,
-      "title": video_title.strip(),
-      "time": datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"),
-      "detail": detail,
-      "url": url,
-  }
-  with open(HISTORY_FILE, "w", encoding="utf-8") as f:
-    json.dump(latest, f, ensure_ascii=False, indent=2)
-
-
 if st.button(
     "🚀 一键同步发布到 YouTube + Bilibili（按上方设定时间自动定时）",
     type="primary",
@@ -738,6 +766,7 @@ with sub_b1:
       save_latest_publish_result(
           "YouTube", ok, res, f"https://youtu.be/{res}" if ok else ""
       )
+      st.rerun()
 
 with sub_b2:
   if st.button(
@@ -756,6 +785,7 @@ with sub_b2:
           res,
           f"https://www.bilibili.com/video/{res}" if ok else "",
       )
+      st.rerun()
 
 st.divider()
 
@@ -775,11 +805,13 @@ if os.path.exists(HISTORY_FILE):
         if info.get("ok"):
           st.success(
               f"✅ **{plat} 发布成功**（{info.get('time')}）｜ "
-              f"视频 ID/BV：`{info.get('detail')}` ｜ [打开查看]({info.get('url')})"
+              f"视频 ID/BV：`{info.get('detail')}` ｜"
+              f" [打开查看]({info.get('url')})"
           )
         else:
           st.error(
-              f"❌ **{plat} 发布失败**（{info.get('time')}）｜ 原因：{info.get('detail')}"
+              f"❌ **{plat} 发布失败**（{info.get('time')}）｜"
+              f" 原因：{info.get('detail')}"
           )
     else:
       st.caption("尚未触发本次发布。")

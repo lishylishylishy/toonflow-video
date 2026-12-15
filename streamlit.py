@@ -128,7 +128,7 @@ CHART_AVOID_CHAR_RATIO = 0.20
 # ==============================================================================
 # ⚙️ 【原有全局配置区】
 # ==============================================================================
-SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
+SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit?usp=sharing"
 SHEET_EMBED_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/htmlview"
 TAB_NAME_MOTION = "motion-Script"
 TAB_NAME_PROMPT = "prompt"

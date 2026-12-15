@@ -2283,9 +2283,9 @@ def build_ready_scenes(records: list[dict], caches: dict, voice_mode: str = "aut
                     voice_kind = f"独立配音（{duration:.2f}s）"
 
         bg_audio_desc = str(row.get("背景音", "")).strip()
-        sfx_item = _cache_item(sfx_final_cache, cache_idx, seq)
+        sfx_item = _cache_item(sfx_final_cache, idx, seq)
         if sfx_item is None:
-            sfx_item = _cache_item(sfx_cache, cache_idx, seq)
+            sfx_item = _cache_item(sfx_cache, idx, seq)
         sfx_bytes = _extract_binary(sfx_item, ("bytes", "audio_bytes", "data"))
         sfx_kind = "无"
         if bg_audio_desc:

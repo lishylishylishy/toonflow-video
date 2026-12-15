@@ -54,3 +54,27 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Clean old rendered videos in GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ASSETS=$(gh release view latest-render --json assets -q '.assets[].name' 2>/dev/null || true)
+          for asset in $ASSETS; do
+            if [[ "$asset" == *.mp4 && "$asset" != "output_${{ inputs.job_id }}.mp4" ]]; then
+              gh release delete-asset latest-render "$asset" -y || true
+            fi
+          done
+
+      - name: Clean old job assets in render-jobs branch
+        run: |
+          cd job_workspace
+          if [ -d "jobs" ]; then
+            find jobs -mindepth 1 -maxdepth 1 ! -name "${{ inputs.job_id }}" -exec rm -rf {} + 2>/dev/null || true
+          fi
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Clean old job assets, keep ${{ inputs.job_id }}"
+            git push origin render-jobs
+          fi

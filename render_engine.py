@@ -765,6 +765,7 @@ def build_animated_fg_layers(row: dict, size=(1920, 1080), duration: float = 6.0
             count = len(cards)
             gap = int(w * 0.03)
             max_card_w = int(w * (0.60 if count == 1 else (0.35 if count == 2 else 0.28)))
+            start_x = area_left + (area_w - (card_w * count + gap * (count - 1))) // 2
             card_w = min(max_card_w, (area_w - gap * (count - 1)) // count)
             card_top, card_bottom, header_h = int(h * 0.35), int(h * 0.75), int(h * 0.12)
 

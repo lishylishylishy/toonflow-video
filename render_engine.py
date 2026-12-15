@@ -322,7 +322,7 @@ def _extract_chart_spec(row: dict) -> tuple[str, str]:
 def _parse_kv_pairs(chart_data: str) -> list[tuple[str, str]]:
     if not chart_data:
         return []
-    segments = [s.strip() for s in re.split(r"[|｜\r\n;；]+", chart_data) if s.strip()]
+    segments = [s.strip() for s in re.split(r"[|｜]+", chart_data) if s.strip()]
     if len(segments) <= 1:
         comma_segs = [s.strip() for s in re.split(r"[,，、]+", chart_data) if s.strip()]
         if len(comma_segs) > 1:

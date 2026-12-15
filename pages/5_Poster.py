@@ -644,6 +644,8 @@ def execute_bilibili_publish() -> tuple[bool, str]:
 
   res = asyncio.run(_bili_async_worker(cover_path, dtime_ts))
   bvid = res.get("bvid", "")
+  if not bvid:
+    return False, f"B站接口未返回 BV 号（可能 Cookie 已过期或触发验证），原始返回：{res}"
   append_publish_history({
       "platform": "Bilibili",
       "id": bvid,
@@ -653,10 +655,30 @@ def execute_bilibili_publish() -> tuple[bool, str]:
   })
   return True, bvid
 
+# ==============================================================================
+# 🎯 7. 一键双平台总发布按钮 & 单平台独立按钮（仅展示本次最新发布结果）
+# ==============================================================================
+def save_latest_publish_result(platform: str, ok: bool, detail: str, url: str = ""):
+  latest = {}
+  if os.path.exists(HISTORY_FILE):
+    try:
+      with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+        latest = json.load(f)
+      if not isinstance(latest, dict):
+        latest = {}
+    except Exception:
+      latest = {}
+  latest[platform] = {
+      "ok": ok,
+      "title": video_title.strip(),
+      "time": datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+      "detail": detail,
+      "url": url,
+  }
+  with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+    json.dump(latest, f, ensure_ascii=False, indent=2)
 
-# ==============================================================================
-# 🎯 7. 一键双平台总发布按钮 & 单平台独立按钮
-# ==============================================================================
+
 if st.button(
     "🚀 一键同步发布到 YouTube + Bilibili（按上方设定时间自动定时）",
     type="primary",
@@ -664,34 +686,27 @@ if st.button(
     use_container_width=True,
 ):
   with st.spinner("正在依次推送至 YouTube 与 Bilibili，请勿关闭页面..."):
-    yt_ok, yt_res = False, ""
-    bili_ok, bili_res = False, ""
     try:
       yt_ok, yt_res = execute_youtube_publish()
     except Exception as e:
-      yt_res = str(e)
+      yt_ok, yt_res = False, str(e)
+    save_latest_publish_result(
+        "YouTube", yt_ok, yt_res, f"https://youtu.be/{yt_res}" if yt_ok else ""
+    )
+
     try:
       bili_ok, bili_res = execute_bilibili_publish()
     except Exception as e:
-      bili_res = str(e)
+      bili_ok, bili_res = False, str(e)
+    save_latest_publish_result(
+        "Bilibili",
+        bili_ok,
+        bili_res,
+        f"https://www.bilibili.com/video/{bili_res}" if bili_ok else "",
+    )
 
     if yt_ok and bili_ok:
       st.balloons()
-    if yt_ok:
-      st.success(
-          f"✅ YouTube 定时发布成功！ID：`{yt_res}` ｜ "
-          f"[查看视频](https://youtu.be/{yt_res})"
-      )
-    else:
-      st.error(f"❌ YouTube 发布失败：{yt_res}")
-
-    if bili_ok:
-      st.success(
-          f"✅ Bilibili 定时投稿成功！BV号：`{bili_res}` ｜"
-          " [前往创作中心](https://member.bilibili.com/platform/upload-manager/article)"
-      )
-    else:
-      st.error(f"❌ Bilibili 投稿失败：{bili_res}")
 
 sub_b1, sub_b2 = st.columns(2)
 with sub_b1:
@@ -703,12 +718,11 @@ with sub_b1:
     with st.spinner("正在上传至 YouTube..."):
       try:
         ok, res = execute_youtube_publish()
-        if ok:
-          st.success(f"✅ YouTube 发布成功！ID：`{res}`")
-        else:
-          st.error(f"❌ YouTube 失败：{res}")
       except Exception as e:
-        st.error(f"❌ YouTube 失败：{e}")
+        ok, res = False, str(e)
+      save_latest_publish_result(
+          "YouTube", ok, res, f"https://youtu.be/{res}" if ok else ""
+      )
 
 with sub_b2:
   if st.button(
@@ -719,11 +733,42 @@ with sub_b2:
     with st.spinner("正在投稿至 Bilibili..."):
       try:
         ok, res = execute_bilibili_publish()
-        if ok:
-          st.success(f"✅ Bilibili 投稿成功！BV号：`{res}`")
-        else:
-          st.error(f"❌ Bilibili 失败：{res}")
       except Exception as e:
-        st.error(f"❌ Bilibili 失败：{e}")
+        ok, res = False, str(e)
+      save_latest_publish_result(
+          "Bilibili",
+          ok,
+          res,
+          f"https://www.bilibili.com/video/{res}" if ok else "",
+      )
 
 st.divider()
+
+# ==============================================================================
+# 📋 8. 本次最新发布状态（每个平台仅保留最新 1 条结果）
+# ==============================================================================
+st.subheader("4. 最新发布状态")
+if os.path.exists(HISTORY_FILE):
+  try:
+    with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+      latest_map = json.load(f)
+    if isinstance(latest_map, dict) and latest_map:
+      for plat in ("YouTube", "Bilibili"):
+        info = latest_map.get(plat)
+        if not info:
+          continue
+        if info.get("ok"):
+          st.success(
+              f"✅ **{plat} 发布成功**（{info.get('time')}）｜ "
+              f"视频 ID/BV：`{info.get('detail')}` ｜ [打开查看]({info.get('url')})"
+          )
+        else:
+          st.error(
+              f"❌ **{plat} 发布失败**（{info.get('time')}）｜ 原因：{info.get('detail')}"
+          )
+    else:
+      st.caption("尚未触发本次发布。")
+  except Exception as e:
+    st.warning(f"状态读取异常：{e}")
+else:
+  st.caption("尚未触发本次发布（点击上方按钮后，此处会显示本次最新结果）。")

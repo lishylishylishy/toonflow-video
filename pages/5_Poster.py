@@ -653,9 +653,6 @@ def execute_bilibili_publish() -> tuple[bool, str]:
   if not bvid:
     return False, f"B站接口未返回 BV 号（可能 Cookie 已过期或触发验证），原始返回：{res}"
 
-  bvid = res.get("bvid", "")
-
-    return False, f"B站接口未返回 BV 号（可能 Cookie 已过期或触发验证），原始返回：{res}"
   append_publish_history({
       "platform": "Bilibili",
       "id": bvid,

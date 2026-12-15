@@ -641,13 +641,17 @@ def execute_bilibili_publish() -> tuple[bool, str]:
   cover_path = prepare_final_thumbnail_path()
   if not cover_path or not os.path.exists(cover_path):
     cover_path = extract_auto_thumbnail(final_mp4_path, 1.0)
-if not cover_path:
+  if not cover_path:
     return False, "无法生成封面图"
 
   try:
     res = asyncio.run(asyncio.wait_for(_bili_async_worker(cover_path, dtime_ts), timeout=90))
   except asyncio.TimeoutError:
     return False, "B站上传超时（超过 90 秒无响应，可能是海外服务器连 B站上传节点受阻，或 B站 Cookie 失效触发了人机验证）"
+
+  bvid = res.get("bvid", "")
+  if not bvid:
+    return False, f"B站接口未返回 BV 号（可能 Cookie 已过期或触发验证），原始返回：{res}"
 
   bvid = res.get("bvid", "")
 

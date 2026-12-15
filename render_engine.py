@@ -323,10 +323,6 @@ def _parse_kv_pairs(chart_data: str) -> list[tuple[str, str]]:
     if not chart_data:
         return []
     segments = [s.strip() for s in re.split(r"[|｜]+", chart_data) if s.strip()]
-    if len(segments) <= 1:
-        comma_segs = [s.strip() for s in re.split(r"[,，、]+", chart_data) if s.strip()]
-        if len(comma_segs) > 1:
-            segments = comma_segs
 
     items = []
     for seg in segments:
@@ -344,11 +340,10 @@ def _parse_kv_pairs(chart_data: str) -> list[tuple[str, str]]:
                 items.append((f"要点 {len(items) + 1}", clean_seg))
     return items
 
-
 def _parse_numeric_pairs(chart_data: str) -> list[tuple[str, float | None, str, str]]:
     if not chart_data:
         return []
-    segments = [s.strip() for s in re.split(r"[,，、;；|｜\r\n]+", chart_data) if s.strip()]
+    segments = [s.strip() for s in re.split(r"[|｜]+", chart_data) if s.strip()]
     pairs = []
     for seg in segments:
         clean_seg = re.sub(r"^(?:[\d]+[\.、\)\）]\s*|[-•·]\s*)", "", seg).strip()
@@ -367,7 +362,6 @@ def _parse_numeric_pairs(chart_data: str) -> list[tuple[str, float | None, str, 
         num_match = re.search(r"[-+]?\d*\.?\d+", clean_v_display)
         pairs.append((k, float(num_match.group()) if num_match else None, clean_v_display, v))
     return pairs
-
 
 def make_ui_cue_wav(kind: str = "whoosh") -> bytes:
     sr = 44100

@@ -708,7 +708,7 @@ def _is_job_actively_rendering() -> bool:
     return True
 
 
-@st.fragment(run_every=20 if _is_job_actively_rendering() else None)
+@st.fragment
 def _render_cloud_status_panel():
     active_job_id = _store.get("gh_active_job_id")
     _, _gh_repo = _get_github_config()
@@ -780,11 +780,9 @@ def _render_cloud_status_panel():
                                     pass
                         st.toast("✅ 新视频已自动替换旧成片，并同步至全局缓存！")
 
-                # 新视频已下载并替换完成，标记任务终结以停止后续自动刷新
+                # 刷新新视频已下载并替换
                 if active_job_id and str(asset.get("name", "")).startswith(f"output_{active_job_id}"):
                     _store["gh_finished_job_id"] = active_job_id
-                    if need_sync:
-                        st.rerun(scope="app")
         except Exception as e:
             st.warning(f"查询云端状态提示：{e}")
 

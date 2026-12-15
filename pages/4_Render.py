@@ -711,14 +711,19 @@ def _is_job_actively_rendering() -> bool:
 @st.fragment(run_every=20 if _is_job_actively_rendering() else None)
 def _render_cloud_status_panel():
     active_job_id = _store.get("gh_active_job_id")
-    status_col1, status_col2 = st.columns([2.2, 1])
+    _, _gh_repo = _get_github_config()
+    _gh_release_page = f"https://github.com/{_gh_repo}/releases/tag/{urllib.parse.quote(GH_RELEASE_TAG)}"
+
+    status_col1, status_col2, status_col3 = st.columns([1.8, 1.1, 1.1])
     with status_col1:
         if active_job_id:
             st.caption(f"当前追踪任务编号：`{active_job_id}`")
         else:
-            st.caption("点击右侧按钮可随时拉取最近一次 GitHub Actions 云端渲染状态与成片。")
+            st.caption("拉取最近一次 GitHub Actions 云端渲染状态与成片。")
     with status_col2:
         refresh_clicked = st.button("🔄 刷新云端渲染状态 / 拉取成片", width="stretch")
+    with status_col3:
+        st.link_button("🔗 去 GitHub 自己抓视频", _gh_release_page, width="stretch")
 
     if refresh_clicked and active_job_id:
         # 手动点击刷新时，允许重新检查当前任务

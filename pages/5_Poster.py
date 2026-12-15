@@ -549,8 +549,10 @@ def execute_youtube_publish() -> tuple[bool, str]:
       "status": status_dict,
   }
 
+  import socket
+  socket.setdefaulttimeout(60)
   media = MediaFileUpload(
-      final_mp4_path, chunksize=-1, resumable=True, mimetype="video/mp4"
+      final_mp4_path, chunksize=5 * 1024 * 1024, resumable=True, mimetype="video/mp4"
   )
   response = (
       youtube.videos()
@@ -639,12 +641,16 @@ def execute_bilibili_publish() -> tuple[bool, str]:
   cover_path = prepare_final_thumbnail_path()
   if not cover_path or not os.path.exists(cover_path):
     cover_path = extract_auto_thumbnail(final_mp4_path, 1.0)
-  if not cover_path:
+if not cover_path:
     return False, "无法生成封面图"
 
-  res = asyncio.run(_bili_async_worker(cover_path, dtime_ts))
+  try:
+    res = asyncio.run(asyncio.wait_for(_bili_async_worker(cover_path, dtime_ts), timeout=90))
+  except asyncio.TimeoutError:
+    return False, "B站上传超时（超过 90 秒无响应，可能是海外服务器连 B站上传节点受阻，或 B站 Cookie 失效触发了人机验证）"
+
   bvid = res.get("bvid", "")
-  if not bvid:
+
     return False, f"B站接口未返回 BV 号（可能 Cookie 已过期或触发验证），原始返回：{res}"
   append_publish_history({
       "platform": "Bilibili",
@@ -685,7 +691,8 @@ if st.button(
     disabled=(final_mp4_path is None),
     use_container_width=True,
 ):
-  with st.spinner("正在依次推送至 YouTube 与 Bilibili，请勿关闭页面..."):
+  with st.status("正在推送至双平台...", expanded=True) as status_box:
+    st.write("⏳ [1/2] 正在连接 YouTube 并上传视频...")
     try:
       yt_ok, yt_res = execute_youtube_publish()
     except Exception as e:
@@ -693,7 +700,9 @@ if st.button(
     save_latest_publish_result(
         "YouTube", yt_ok, yt_res, f"https://youtu.be/{yt_res}" if yt_ok else ""
     )
+    st.write(f"{'✅ YouTube 完成' if yt_ok else '❌ YouTube 失败'}：{yt_res}")
 
+    st.write("⏳ [2/2] 正在连接 Bilibili 并上传稿件（最长等待 90 秒）...")
     try:
       bili_ok, bili_res = execute_bilibili_publish()
     except Exception as e:
@@ -704,7 +713,12 @@ if st.button(
         bili_res,
         f"https://www.bilibili.com/video/{bili_res}" if bili_ok else "",
     )
+    st.write(f"{'✅ Bilibili 完成' if bili_ok else '❌ Bilibili 失败'}：{bili_res}")
 
+    status_box.update(
+        label="双平台推送执行完毕！",
+        state="complete" if (yt_ok and bili_ok) else "error",
+    )
     if yt_ok and bili_ok:
       st.balloons()
 

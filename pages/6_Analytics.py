@@ -6,15 +6,29 @@ from bilibili_api import Credential as BiliCredential
 from bilibili_api import user as bili_user
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials as UserCredentials
+from google.oauth2.service_account import Credentials as ServiceCredentials
 from googleapiclient.discovery import build
+import gspread
 import pandas as pd
 import streamlit as st
 
 st.set_page_config(page_title="全平台视频数据中心", page_icon="📊", layout="wide")
 st.title("📊 全平台账号与视频数据中心（6/6）")
 st.caption(
-    "直接拉取 YouTube 频道与 Bilibili 账号下的全部已发布视频、实时播放数据及时间趋势折线图。"
+    "直接从云端 api 配置表拉取 YouTube 频道与 Bilibili 账号的总体趋势及单条视频明细。"
 )
+
+# ==============================================================================
+# ⚙️ 1. 全局配置与 Google 表格 api 页动态读写（与 5_Poster 保持完全一致）
+# ==============================================================================
+SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
+TAB_NAME_API = "api"
+GCP_SERVICE_ACCOUNT_SECRET_KEYS = ("GCP_SA_KEY", "gcp_sa_key")
+GOOGLE_API_SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
+BJ_TZ = datetime.timezone(datetime.timedelta(hours=8))
 
 
 def get_config(keys, default=""):
@@ -31,6 +45,57 @@ def get_config(keys, default=""):
   return default
 
 
+def _open_api_ws():
+  sheet_url = get_config(
+      ["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], SHEET_EDIT_URL
+  )
+  gcp_key = get_config(GCP_SERVICE_ACCOUNT_SECRET_KEYS)
+  if not gcp_key:
+    raise RuntimeError(
+        "缺少 GCP_SA_KEY（请在 Streamlit Secrets 中保留 GCP_SA_KEY）。"
+    )
+  creds_info = (
+      json.loads(gcp_key) if isinstance(gcp_key, str) else dict(gcp_key)
+  )
+  creds = ServiceCredentials.from_service_account_info(
+      creds_info, scopes=GOOGLE_API_SCOPES
+  )
+  return gspread.authorize(creds).open_by_url(sheet_url).worksheet(TAB_NAME_API)
+
+
+def load_api_sheet_dict() -> dict:
+  """读取 Google 表格 api 页的所有 key -> value"""
+  ws = _open_api_ws()
+  kv = {}
+  for r in ws.get_all_values():
+    if (
+        len(r) >= 2
+        and str(r[0]).strip()
+        and str(r[0]).strip().lower() != "key"
+    ):
+      kv[str(r[0]).strip()] = str(r[1]).strip()
+  return kv
+
+
+def update_api_to_sheet(updates: dict):
+  """按 A 列名称动态定位所在行，写回最新 Token/Cookie 到 B 列并记录 C 列更新时间"""
+  ws = _open_api_ws()
+  rows = ws.get_all_values()
+  now_str = datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+  key_to_row = {
+      str(r[0]).strip(): idx
+      for idx, r in enumerate(rows, start=1)
+      if r and str(r[0]).strip()
+  }
+  for k, v in updates.items():
+    val = str(v or "").strip()
+    if not val:
+      continue
+    if k in key_to_row:
+      r_num = key_to_row[k]
+      ws.update(f"B{r_num}:C{r_num}", [[val, now_str]])
+
+
 col_top1, col_top2 = st.columns([4, 1])
 with col_top2:
   if st.button(
@@ -41,17 +106,37 @@ with col_top2:
 
 
 # ==============================================================================
-# 📺 1. YouTube 频道总数据 & 所有视频明细拉取
+# 📺 2. YouTube 频道总数据 & 所有视频明细拉取（从 api 表格读取并自动刷新）
 # ==============================================================================
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
-  if "youtube_token" not in st.secrets:
-    return {"error": "未配置 youtube_token"}
+  api_kv = load_api_sheet_dict()
+  yt_token = api_kv.get("YOUTUBE_TOKEN", "")
+  yt_refresh = api_kv.get("YOUTUBE_REFRESH_TOKEN", "")
+  yt_client_id = api_kv.get("YOUTUBE_CLIENT_ID", "")
+  yt_client_secret = api_kv.get("YOUTUBE_CLIENT_SECRET", "")
 
-  token_info = json.loads(st.secrets["youtube_token"])
-  creds = UserCredentials.from_authorized_user_info(token_info)
-  if creds.expired and creds.refresh_token:
+  if not yt_refresh or not yt_client_id or not yt_client_secret:
+    return {
+        "error": (
+            "Google 表格 api 页缺少 YOUTUBE_REFRESH_TOKEN / CLIENT_ID /"
+            " CLIENT_SECRET"
+        )
+    }
+
+  creds = UserCredentials(
+      token=yt_token or None,
+      refresh_token=yt_refresh,
+      token_uri="https://oauth2.googleapis.com/token",
+      client_id=yt_client_id,
+      client_secret=yt_client_secret,
+  )
+  if not creds.valid or creds.expired:
     creds.refresh(Request())
+    try:
+      update_api_to_sheet({"YOUTUBE_TOKEN": creds.token})
+    except Exception:
+      pass
 
   youtube = build("youtube", "v3", credentials=creds)
 
@@ -66,8 +151,8 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
     if "insufficientPermissions" in err_str or "403" in err_str:
       return {
           "error": (
-              "当前 youtube_token 缺少读取权限（youtube.readonly），"
-              "请按下方步骤重新生成双权限 token 并更新 Secrets。"
+              "当前 YOUTUBE_REFRESH_TOKEN 缺少读取权限（youtube.readonly），"
+              "请确认授权时勾选了频道只读权限。"
           )
       }
     return {"error": err_str}
@@ -126,21 +211,30 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
       stat = v.get("statistics", {})
       status_obj = v.get("status", {})
       pub_raw = snip.get("publishedAt", "")[:16].replace("T", " ")
+      pub_date = snip.get("publishedAt", "")[:10]
       privacy = status_obj.get("privacyStatus", "")
       pub_at = status_obj.get("publishAt", "")
       state_label = (
           f"定时({pub_at[:16].replace('T', ' ')})"
           if (privacy == "private" and pub_at)
-          else privacy
+          else ("公开" if privacy == "public" else privacy)
       )
+      thumb_url = (
+          snip.get("thumbnails", {}).get("medium", {}).get("url")
+          or snip.get("thumbnails", {}).get("default", {}).get("url", "")
+      )
+      views = int(stat.get("viewCount", 0))
+      likes = int(stat.get("likeCount", 0))
+      comments = int(stat.get("commentCount", 0))
       video_rows.append({
-          "封面": snip.get("thumbnails", {}).get("default", {}).get("url", ""),
+          "封面": thumb_url,
           "视频标题": snip.get("title", ""),
           "状态": state_label,
           "发布时间": pub_raw,
-          "观看量": int(stat.get("viewCount", 0)),
-          "点赞数": int(stat.get("likeCount", 0)),
-          "评论数": int(stat.get("commentCount", 0)),
+          "发布日期": pub_date,
+          "观看量": views,
+          "点赞数": likes,
+          "评论数": comments,
           "视频链接": f"https://youtu.be/{v['id']}",
       })
 
@@ -148,16 +242,37 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
 
 
 # ==============================================================================
-# 🅱️ 2. Bilibili 账号总数据 & 所有投稿视频明细拉取
+# 🅱️ 3. Bilibili 账号总数据 & 所有投稿视频明细拉取（从 api 表格读取）
 # ==============================================================================
 async def _fetch_bili_async(max_videos: int = 50) -> dict:
-  sessdata = get_config(["BILI_SESSDATA"])
-  bili_jct = get_config(["BILI_JCT"])
-  buvid3 = get_config(["BILI_BUVID3"])
-  if not sessdata or not bili_jct:
-    return {"error": "未配置 BILI_SESSDATA / BILI_JCT"}
+  api_kv = load_api_sheet_dict()
+  sessdata = api_kv.get("BILI_SESSDATA", "")
+  bili_jct = api_kv.get("BILI_JCT", "")
+  buvid3 = api_kv.get("BILI_BUVID3", "")
+  ac_time_value = api_kv.get("BILI_AC_TIME_VALUE", "")
 
-  cred = BiliCredential(sessdata=sessdata, bili_jct=bili_jct, buvid3=buvid3)
+  if not sessdata or not bili_jct:
+    return {"error": "Google 表格 api 页未配置 BILI_SESSDATA / BILI_JCT"}
+
+  cred = BiliCredential(
+      sessdata=sessdata,
+      bili_jct=bili_jct,
+      buvid3=buvid3,
+      ac_time_value=ac_time_value or None,
+  )
+
+  # 按需检测：若临期则顺手刷新并回写 api 表格
+  try:
+    if ac_time_value and await cred.check_refresh():
+      await cred.refresh()
+      update_api_to_sheet({
+          "BILI_SESSDATA": cred.sessdata,
+          "BILI_JCT": cred.bili_jct,
+          "BILI_AC_TIME_VALUE": cred.ac_time_value or ac_time_value,
+      })
+  except Exception:
+    pass
+
   self_info = await bili_user.get_self_info(cred)
   uid = self_info.get("mid")
   uname = self_info.get("name", "我的 B站账号")
@@ -181,13 +296,14 @@ async def _fetch_bili_async(max_videos: int = 50) -> dict:
     total_comment += cmt_cnt
 
     created_ts = item.get("created", 0)
-    pub_time = (
-        datetime.datetime.fromtimestamp(
-            created_ts, tz=datetime.timezone(datetime.timedelta(hours=8))
-        ).strftime("%Y-%m-%d %H:%M")
-        if created_ts
-        else ""
-    )
+    if created_ts:
+      dt_bj = datetime.datetime.fromtimestamp(created_ts, tz=BJ_TZ)
+      pub_time = dt_bj.strftime("%Y-%m-%d %H:%M")
+      pub_date = dt_bj.strftime("%Y-%m-%d")
+    else:
+      pub_time = ""
+      pub_date = ""
+
     bvid = item.get("bvid", "")
     pic = item.get("pic", "")
     if pic.startswith("//"):
@@ -198,6 +314,7 @@ async def _fetch_bili_async(max_videos: int = 50) -> dict:
         "视频标题": item.get("title", ""),
         "BV号": bvid,
         "投稿时间": pub_time,
+        "发布日期": pub_date,
         "播放量": play_cnt,
         "弹幕数": dm_cnt,
         "评论数": cmt_cnt,
@@ -224,41 +341,101 @@ def fetch_bilibili_full_analytics(max_videos: int = 50) -> dict:
 
 
 # ==============================================================================
-# 📈 3. 辅助函数：绘制随时间变化的线性折线图（带列名安全校验）
+# 📈 4. 总体每日数据汇总图表 & 单个视频独立小表格渲染组件
 # ==============================================================================
-def render_timeline_line_charts(df: pd.DataFrame, time_col: str, metric_col: str):
-  if df is None or df.empty:
-    return
-  if time_col not in df.columns or metric_col not in df.columns:
+def render_daily_aggregate_section(
+    df: pd.DataFrame, view_col: str, col_b: str, col_c: str
+):
+  """整体数据汇总：按日期统计每天的总观看/播放、点赞/弹幕、评论"""
+  if df is None or df.empty or "发布日期" not in df.columns:
     return
 
-  chart_df = df[[time_col, metric_col]].copy()
-  chart_df = chart_df[chart_df[time_col] != ""].sort_values(
-      by=time_col, ascending=True
+  valid_df = df[df["发布日期"] != ""].copy()
+  if valid_df.empty:
+    return
+
+  daily_df = (
+      valid_df.groupby("发布日期", as_index=False)
+      .agg(
+          发布视频数=("视频标题", "count"),
+          **{
+              f"当日{view_col}": (view_col, "sum"),
+              f"当日{col_b}": (col_b, "sum"),
+              f"当日{col_c}": (col_c, "sum"),
+          },
+      )
+      .sort_values("发布日期", ascending=True)
   )
-  if chart_df.empty:
-    return
 
-  chart_df["时间节点"] = pd.to_datetime(chart_df[time_col])
-  chart_df["累计总播放"] = chart_df[metric_col].cumsum()
+  st.markdown("#### 📅 整体数据概览（按日汇总：观看/播放 · 点赞/弹幕 · 评论）")
+  c_chart1, c_chart2 = st.columns([1.4, 1])
+  with c_chart1:
+    chart_data = daily_df.set_index("发布日期")[
+        [f"当日{view_col}", f"当日{col_b}", f"当日{col_c}"]
+    ]
+    st.line_chart(chart_data, use_container_width=True)
+  with c_chart2:
+    st.dataframe(
+        daily_df.sort_values("发布日期", ascending=False),
+        use_container_width=True,
+        hide_index=True,
+    )
 
-  c_left, c_right = st.columns(2)
-  with c_left:
-    st.markdown(f"**📈 各期视频{metric_col}走势（按发布时间）**")
-    st.line_chart(
-        chart_df.set_index("时间节点")[[metric_col]],
-        use_container_width=True,
-    )
-  with c_right:
-    st.markdown(f"**📊 账号累计{metric_col}增长曲线**")
-    st.line_chart(
-        chart_df.set_index("时间节点")[["累计总播放"]],
-        use_container_width=True,
-    )
+
+def render_individual_video_cards(videos: list[dict], platform: str):
+  """每个视频独立卡片 + 专属小表格展示单条视频数据"""
+  st.subheader(f"🎬 单个视频独立数据明细（共 {len(videos)} 条）")
+  for idx, v in enumerate(videos, start=1):
+    with st.container(border=True):
+      col_cover, col_detail = st.columns([1, 3.2])
+      with col_cover:
+        if v.get("封面"):
+          st.image(v["封面"], use_container_width=True)
+        else:
+          st.caption("暂无封面")
+
+      with col_detail:
+        title_txt = v.get("视频标题", "未命名视频")
+        link_url = v.get("视频链接", "")
+        if platform == "YouTube":
+          meta_line = (
+              f"**#{idx} {title_txt}**  ｜  状态：`{v.get('状态', '')}`  ｜ "
+              f" 发布时间：`{v.get('发布时间', '')}`  ｜ "
+              f" [打开视频]({link_url})"
+          )
+          mini_df = pd.DataFrame([
+              {
+                  "观看量 (Views)": f"{v.get('观看量', 0):,}",
+                  "点赞数 (Likes)": f"{v.get('点赞数', 0):,}",
+                  "评论数 (Comments)": f"{v.get('评论数', 0):,}",
+                  "互动率": (
+                      f"{((v.get('点赞数', 0) + v.get('评论数', 0)) / max(1, v.get('观看量', 0)) * 100):.2f}%"
+                  ),
+              }
+          ])
+        else:
+          meta_line = (
+              f"**#{idx} {title_txt}**  ｜  BV号：`{v.get('BV号', '')}`  ｜ "
+              f" 投稿时间：`{v.get('投稿时间', '')}`  ｜ "
+              f" [前往B站]({link_url})"
+          )
+          mini_df = pd.DataFrame([
+              {
+                  "播放量 (Views)": f"{v.get('播放量', 0):,}",
+                  "弹幕数 (Danmaku)": f"{v.get('弹幕数', 0):,}",
+                  "评论数 (Comments)": f"{v.get('评论数', 0):,}",
+                  "互动率": (
+                      f"{((v.get('弹幕数', 0) + v.get('评论数', 0)) / max(1, v.get('播放量', 0)) * 100):.2f}%"
+                  ),
+              }
+          ])
+
+        st.markdown(meta_line)
+        st.dataframe(mini_df, use_container_width=True, hide_index=True)
 
 
 # ==============================================================================
-# 📊 4. 页面渲染：双平台总览指标 + 时间折线图 + 详细数据表
+# 📊 5. 页面渲染：双平台总览指标 + 每日整体数据 + 单个视频小表格
 # ==============================================================================
 tab_yt, tab_bili = st.tabs(
     ["📺 YouTube 频道全部数据", "🅱️ Bilibili 账号全部数据"]
@@ -266,7 +443,7 @@ tab_yt, tab_bili = st.tabs(
 
 # -------------------- YouTube 标签页 --------------------
 with tab_yt:
-  with st.spinner("正在拉取 YouTube 频道及所有视频数据..."):
+  with st.spinner("正在从 api 配置表连接并拉取 YouTube 频道数据..."):
     try:
       yt_data = fetch_youtube_full_analytics(50)
     except Exception as e:
@@ -291,30 +468,15 @@ with tab_yt:
     if v_yt:
       df_yt = pd.DataFrame(v_yt)
       st.divider()
-      render_timeline_line_charts(df_yt, "发布时间", "观看量")
-
+      render_daily_aggregate_section(df_yt, "观看量", "点赞数", "评论数")
       st.divider()
-      st.subheader("所有视频数据明细")
-      st.dataframe(
-          df_yt,
-          use_container_width=True,
-          hide_index=True,
-          column_config={
-              "封面": st.column_config.ImageColumn("封面", width="small"),
-              "视频链接": st.column_config.LinkColumn(
-                  "视频链接", display_text="打开观看"
-              ),
-              "观看量": st.column_config.NumberColumn("观看量", format="%d"),
-              "点赞数": st.column_config.NumberColumn("点赞数", format="%d"),
-              "评论数": st.column_config.NumberColumn("评论数", format="%d"),
-          },
-      )
+      render_individual_video_cards(v_yt, "YouTube")
     else:
       st.info("该频道暂无已发布视频。")
 
 # -------------------- Bilibili 标签页 --------------------
 with tab_bili:
-  with st.spinner("正在拉取 Bilibili 账号及所有投稿数据..."):
+  with st.spinner("正在从 api 配置表连接并拉取 Bilibili 账号数据..."):
     try:
       bili_data = fetch_bilibili_full_analytics(50)
     except Exception as e:
@@ -337,23 +499,8 @@ with tab_bili:
     if v_b:
       df_bili = pd.DataFrame(v_b)
       st.divider()
-      render_timeline_line_charts(df_bili, "投稿时间", "播放量")
-
+      render_daily_aggregate_section(df_bili, "播放量", "弹幕数", "评论数")
       st.divider()
-      st.subheader("所有投稿视频明细")
-      st.dataframe(
-          df_bili,
-          use_container_width=True,
-          hide_index=True,
-          column_config={
-              "封面": st.column_config.ImageColumn("封面", width="small"),
-              "视频链接": st.column_config.LinkColumn(
-                  "视频链接", display_text="前往B站"
-              ),
-              "播放量": st.column_config.NumberColumn("播放量", format="%d"),
-              "弹幕数": st.column_config.NumberColumn("弹幕数", format="%d"),
-              "评论数": st.column_config.NumberColumn("评论数", format="%d"),
-          },
-      )
+      render_individual_video_cards(v_b, "Bilibili")
     else:
       st.info("当前账号下暂无已公开投稿视频。")

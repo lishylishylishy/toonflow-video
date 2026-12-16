@@ -22,8 +22,7 @@ import streamlit as st
 st.set_page_config(page_title="全自动视频发布中心", page_icon="🚀", layout="wide")
 st.title("🚀 全自动双平台发布中心（5/5）")
 st.caption(
-    "统一标题/简介/封面 → 默认美东 18:00 (YT) & 北京 19:00 (B站) 定时发布 →"
-    " 一键双发 & 实时播放量追踪。"
+    "统一标题/简介/封面 → 自动挂载平台流量话题 → 逐行独立/一键全平台定时发布。"
 )
 
 # ==============================================================================
@@ -62,6 +61,23 @@ BILI_ZONES = {
 HISTORY_FILE = os.path.join(
     tempfile.gettempdir(), "toonflow_publish_history.json"
 )
+BJ_TZ = datetime.timezone(datetime.timedelta(hours=8))
+EST_TZ = datetime.timezone(datetime.timedelta(hours=-5))
+
+
+def get_config(keys, default=""):
+  for k in keys:
+    if st.session_state.get(k):
+      return st.session_state[k]
+    try:
+      if k in st.secrets and st.secrets[k]:
+        return st.secrets[k]
+    except Exception:
+      pass
+    if os.getenv(k):
+      return os.getenv(k)
+  return default
+
 
 def _open_api_ws():
   sheet_url = get_config(
@@ -113,27 +129,10 @@ def update_api_to_sheet(updates: dict):
       r_num = key_to_row[k]
       ws.update(f"B{r_num}:C{r_num}", [[val, now_str]])
 
-def get_config(keys, default=""):
-  for k in keys:
-    if st.session_state.get(k):
-      return st.session_state[k]
-    try:
-      if k in st.secrets and st.secrets[k]:
-        return st.secrets[k]
-    except Exception:
-      pass
-    if os.getenv(k):
-      return os.getenv(k)
-  return default
-
 
 # ==============================================================================
 # ⏰ 2. 默认黄金发布时间计算（统一转换为北京时间展示，自动对齐各自平台要求）
 # ==============================================================================
-BJ_TZ = datetime.timezone(datetime.timedelta(hours=8))
-EST_TZ = datetime.timezone(datetime.timedelta(hours=-5))
-
-
 def get_default_yt_schedule_in_bj() -> datetime.datetime:
   """下一个美东时间 18:00（折合北京时间次日 07:00）"""
   now_est = datetime.datetime.now(EST_TZ)
@@ -468,89 +467,20 @@ def prepare_final_thumbnail_path() -> str | None:
   return None
 
 
+def get_yt_auto_hashtags_preview() -> list[str]:
+  """提取标签栏前 3 个关键词，生成 YouTube 简介顶部蓝色高亮 #Hashtags"""
+  raw_list = [
+      t.strip().lstrip("#").replace(" ", "")
+      for t in video_tags.split(",")
+      if t.strip()
+  ]
+  return [f"#{t}" for t in raw_list[:3] if t]
+
+
 st.divider()
 
 # ==============================================================================
-# ⏰ 5. 默认黄金时间定时发布配置（统一按北京时间设定） & 一键双发总按钮
-# ==============================================================================
-st.subheader("3. 发布时间与平台参数（已设好默认黄金时段，可直接一键双发）")
-
-def_yt_bj = get_default_yt_schedule_in_bj()
-def_bili_bj = get_default_bili_schedule_in_bj()
-
-cfg_c1, cfg_c2 = st.columns(2)
-with cfg_c1:
-  st.markdown("#### 📺 YouTube 发布设定")
-  yt_mode = st.selectbox(
-      "YouTube 发布方式",
-      [
-          "定时发布（默认：最近的美东 18:00 / 北京次日 07:00）",
-          "立即公开发布",
-      ],
-      index=0,
-  )
-  yt_sch_bj_dt = None
-  if "定时发布" in yt_mode:
-    yc1, yc2 = st.columns(2)
-    with yc1:
-      yt_date = st.date_input("YT 发布日期（北京时间）", value=def_yt_bj.date())
-    with yc2:
-      yt_time = st.time_input(
-          "YT 发布时间（北京时间）",
-          value=def_yt_bj.time().replace(second=0, microsecond=0),
-      )
-    yt_sch_bj_dt = datetime.datetime.combine(yt_date, yt_time, tzinfo=BJ_TZ)
-    yt_est_str = yt_sch_bj_dt.astimezone(EST_TZ).strftime("%m-%d %H:%M")
-    st.caption(
-        f"⏰ 对应美东时间：**{yt_est_str} EST**（北京时间："
-        f" {yt_sch_bj_dt.strftime('%m-%d %H:%M')}）"
-    )
-
-with cfg_c2:
-  st.markdown("#### 🅱️ Bilibili 发布设定")
-  bili_mode = st.selectbox(
-      "Bilibili 发布方式",
-      [
-          "定时发布（默认：最近的北京时间 19:00）",
-          "立即发布（审核后自动公开）",
-      ],
-      index=0,
-  )
-  bili_sch_bj_dt = None
-  if "定时发布" in bili_mode:
-    bc1, bc2 = st.columns(2)
-    with bc1:
-      bili_date = st.date_input(
-          "B站发布日期（北京时间）", value=def_bili_bj.date()
-      )
-    with bc2:
-      bili_time = st.time_input(
-          "B站发布时间（北京时间）",
-          value=def_bili_bj.time().replace(second=0, microsecond=0),
-      )
-    bili_sch_bj_dt = datetime.datetime.combine(
-        bili_date, bili_time, tzinfo=BJ_TZ
-    )
-    st.caption(
-        f"⏰ B站定时（北京时间）：**{bili_sch_bj_dt.strftime('%Y-%m-%d %H:%M')}**"
-    )
-
-with st.expander("展开特殊参数微调（B站分区、原创声明、儿童属性）", expanded=False):
-  adv_c1, adv_c2, adv_c3 = st.columns(3)
-  with adv_c1:
-    bili_tid = st.selectbox(
-        "B站分区",
-        options=list(BILI_ZONES.keys()),
-        format_func=lambda k: BILI_ZONES[k],
-        index=0,
-    )
-  with adv_c2:
-    bili_reprint = st.checkbox("B站声明为原创投稿", value=True)
-  with adv_c3:
-    made_for_kids = st.checkbox("YouTube 设为儿童专属内容", value=False)
-
-# ==============================================================================
-# 🚀 6. 核心上传执行函数（含错误事件捕获 & 统一状态存储）
+# 🚀 5. 核心上传执行函数（含 YouTube 自动 #标签 & B站静默自动话题匹配）
 # ==============================================================================
 def save_latest_publish_result(
     platform: str, ok: bool, detail: str, url: str = ""
@@ -575,7 +505,82 @@ def save_latest_publish_result(
     json.dump(latest, f, ensure_ascii=False, indent=2)
 
 
-def execute_youtube_publish() -> tuple[bool, str]:
+def _match_bili_hot_topic(
+    sessdata: str, bili_jct: str, title_txt: str, tags_list: list[str]
+) -> tuple[int | None, str]:
+  """静默搜索并匹配 B 站当前最相关的官方活动话题（返回 topic_id 与话题名称）"""
+  headers = {
+      "User-Agent": (
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+      ),
+      "Referer": "https://member.bilibili.com/platform/upload/video/frame",
+  }
+  cookies = {"SESSDATA": sessdata, "bili_jct": bili_jct}
+
+  # 1. 优先用前两个标签或标题前几个字去 B 站创作者话题联想接口检索
+  search_keywords = []
+  for t in tags_list[:2]:
+    if t and t not in ("短视频", "自动化"):
+      search_keywords.append(t)
+  clean_title_kw = (
+      title_txt.replace("？", " ")
+      .replace("！", " ")
+      .replace("|", " ")
+      .split()[0][:10]
+      if title_txt.strip()
+      else ""
+  )
+  if clean_title_kw:
+    search_keywords.append(clean_title_kw)
+
+  for kw in search_keywords:
+    try:
+      resp = requests.get(
+          "https://member.bilibili.com/x/vupre/web/topic/search",
+          params={"keywords": kw, "page_size": 5},
+          headers=headers,
+          cookies=cookies,
+          timeout=5,
+      )
+      if resp.status_code == 200:
+        topics = resp.json().get("data", {}).get("topics", [])
+        if topics:
+          top_t = topics[0]
+          t_id = int(top_t.get("topic_id") or 0)
+          t_name = str(top_t.get("topic_name") or "").strip()
+          if t_id > 0 and t_name:
+            return t_id, t_name
+    except Exception:
+      pass
+
+  # 2. 兜底拉取当前科技/知识区通用热门活动话题
+  try:
+    resp2 = requests.get(
+        "https://member.bilibili.com/x/vupre/web/topic/type",
+        params={"pn": 1, "ps": 10},
+        headers=headers,
+        cookies=cookies,
+        timeout=5,
+    )
+    if resp2.status_code == 200:
+      topics2 = resp2.json().get("data", {}).get("topics", [])
+      if topics2:
+        top_t = topics2[0]
+        t_id = int(top_t.get("topic_id") or 0)
+        t_name = str(top_t.get("topic_name") or "").strip()
+        if t_id > 0 and t_name:
+          return t_id, t_name
+  except Exception:
+    pass
+
+  return None, ""
+
+
+def execute_youtube_publish(
+    yt_sch_bj_dt: datetime.datetime | None,
+    bili_tid_val: int,
+    made_for_kids_val: bool,
+) -> tuple[bool, str]:
   if not final_mp4_path or not os.path.exists(final_mp4_path):
     return False, "找不到第 4 页成片"
 
@@ -605,7 +610,6 @@ def execute_youtube_publish() -> tuple[bool, str]:
   )
   if not creds.valid or creds.expired:
     creds.refresh(Request())
-    # 自动把刷新后的最新 YOUTUBE_TOKEN 写回表格第 6 行
     try:
       update_api_to_sheet({"YOUTUBE_TOKEN": creds.token})
     except Exception:
@@ -614,17 +618,32 @@ def execute_youtube_publish() -> tuple[bool, str]:
   youtube = build("youtube", "v3", credentials=creds)
   status_dict = {
       "privacyStatus": "private" if yt_sch_bj_dt else "public",
-      "selfDeclaredMadeForKids": made_for_kids,
+      "selfDeclaredMadeForKids": made_for_kids_val,
   }
   if yt_sch_bj_dt:
     status_dict["publishAt"] = yt_sch_bj_dt.isoformat()
 
+  # 自动提取前 3 个 #话题标签追加到简介末尾（YouTube 会自动蓝色高亮到标题正上方）
+  auto_hashtags = get_yt_auto_hashtags_preview()
+  desc_final = video_desc.strip()
+  if auto_hashtags:
+    hashtag_line = " ".join(auto_hashtags)
+    if hashtag_line not in desc_final:
+      desc_final = (
+          f"{desc_final}\n\n{hashtag_line}" if desc_final else hashtag_line
+      )
+
+  # 科技/知识分区自动匹配 categoryId="28"（科学与技术），否则 "22"
+  yt_category_id = (
+      "28" if bili_tid_val in (201, 95, 208, 209, 207, 124) else "22"
+  )
+
   request_body = {
       "snippet": {
           "title": video_title.strip() or "未命名视频",
-          "description": video_desc.strip(),
+          "description": desc_final,
           "tags": [t.strip() for t in video_tags.split(",") if t.strip()],
-          "categoryId": "22",
+          "categoryId": yt_category_id,
       },
       "status": status_dict,
   }
@@ -658,8 +677,13 @@ def execute_youtube_publish() -> tuple[bool, str]:
 
   return True, video_id
 
+
 async def _bili_async_worker(
-    cover_file: str, dtime_ts: int | None, api_kv: dict
+    cover_file: str,
+    dtime_ts: int | None,
+    api_kv: dict,
+    bili_tid_val: int,
+    bili_reprint_val: bool,
 ):
   sessdata = api_kv.get("BILI_SESSDATA", "")
   bili_jct = api_kv.get("BILI_JCT", "")
@@ -673,7 +697,6 @@ async def _bili_async_worker(
       ac_time_value=ac_time_value or None,
   )
 
-  # 按需检测：只有 B 站接口判定临期（约十天半个月一次）时才自动换新并写回 api 表格
   try:
     if ac_time_value and await cred.check_refresh():
       await cred.refresh()
@@ -685,7 +708,6 @@ async def _bili_async_worker(
   except Exception:
     pass
 
-  # 1. 前置校验 Cookie 是否有效
   try:
     is_valid = await cred.check_valid()
   except Exception as e:
@@ -700,20 +722,33 @@ async def _bili_async_worker(
   title_str = (video_title.strip() or "自动生成科普短视频")[:80]
   desc_str = video_desc.strip()[:2000]
 
+  # 静默检索并自动绑定最匹配的 B 站官方热门活动话题
+  matched_topic_id, matched_topic_name = _match_bili_hot_topic(
+      cred.sessdata, cred.bili_jct, title_str, clean_tags
+  )
+  if matched_topic_name and matched_topic_name not in clean_tags:
+    clean_tags = [matched_topic_name] + clean_tags
+
   sig_params = inspect.signature(video_uploader.VideoMeta.__init__).parameters
   meta_kwargs = {
-      "tid": bili_tid,
+      "tid": bili_tid_val,
       "title": title_str,
       "desc": desc_str,
       "cover": cover_file,
       "tags": clean_tags[:10] if clean_tags else ["科普", "短视频"],
   }
-  if "original" in sig_params:
-    meta_kwargs["original"] = bili_reprint
-  elif "copyright" in sig_params:
-    meta_kwargs["copyright"] = 1 if bili_reprint else 2
+  if matched_topic_id:
+    for topic_key in ("topic_id", "mission_id"):
+      if topic_key in sig_params:
+        meta_kwargs[topic_key] = matched_topic_id
+        break
 
-  if "source" in sig_params and not bili_reprint:
+  if "original" in sig_params:
+    meta_kwargs["original"] = bili_reprint_val
+  elif "copyright" in sig_params:
+    meta_kwargs["copyright"] = 1 if bili_reprint_val else 2
+
+  if "source" in sig_params and not bili_reprint_val:
     meta_kwargs["source"] = "网络"
 
   if dtime_ts:
@@ -730,7 +765,6 @@ async def _bili_async_worker(
   )
   uploader = video_uploader.VideoUploader([page], meta, cred)
 
-  # 2. 监听内部 FAILED 事件（只有真正失败时才抛出异常）
   failed_logs = []
 
   @uploader.on("FAILED")
@@ -740,10 +774,14 @@ async def _bili_async_worker(
   res = await uploader.start()
   if failed_logs:
     raise RuntimeError(" | ".join(failed_logs))
-  return res
+  return res, matched_topic_name
 
 
-def execute_bilibili_publish() -> tuple[bool, str]:
+def execute_bilibili_publish(
+    bili_sch_bj_dt: datetime.datetime | None,
+    bili_tid_val: int,
+    bili_reprint_val: bool,
+) -> tuple[bool, str]:
   api_kv = load_api_sheet_dict()
   sessdata = api_kv.get("BILI_SESSDATA", "")
   bili_jct = api_kv.get("BILI_JCT", "")
@@ -766,9 +804,12 @@ def execute_bilibili_publish() -> tuple[bool, str]:
     return False, "无法生成封面图"
 
   try:
-    res = asyncio.run(
+    res, topic_name = asyncio.run(
         asyncio.wait_for(
-            _bili_async_worker(cover_path, dtime_ts, api_kv), timeout=90
+            _bili_async_worker(
+                cover_path, dtime_ts, api_kv, bili_tid_val, bili_reprint_val
+            ),
+            timeout=90,
         )
     )
   except asyncio.TimeoutError:
@@ -780,22 +821,184 @@ def execute_bilibili_publish() -> tuple[bool, str]:
   elif res is not None:
     bvid = getattr(res, "bvid", "")
 
+  topic_suffix = f"（已自动绑定热门话题：#{topic_name}#）" if topic_name else ""
   if bvid:
-    return True, bvid
-  return True, "已提交至B站后台（转码入库约需 3~10 分钟，请在创作中心查看）"
+    return True, f"{bvid}{topic_suffix}"
+  return True, f"已提交至B站后台{topic_suffix}"
+
+
 # ==============================================================================
-# 🎯 7. 一键双平台总发布按钮 & 单平台独立按钮（仅展示本次最新发布结果）
+# ⏰ 6. 逐行平台发布设置（左侧设定参数 + 右侧紧跟独立发布按钮） & 底部一键全平台总按钮
 # ==============================================================================
+st.subheader("3. 发布时间与平台参数（逐行独立发布 · 底部一键全平台同步）")
+
+def_yt_bj = get_default_yt_schedule_in_bj()
+def_bili_bj = get_default_bili_schedule_in_bj()
+
+# -------------------- 第 1 行：YouTube --------------------
+with st.container(border=True):
+  yt_left, yt_right = st.columns([3.2, 1])
+  with yt_left:
+    st.markdown("#### 📺 YouTube 频道")
+    yt_c1, yt_c2, yt_c3 = st.columns([1.6, 1, 1])
+    with yt_c1:
+      yt_mode = st.selectbox(
+          "YouTube 发布方式",
+          [
+              "定时发布（默认：美东 18:00 / 北京次日 07:00）",
+              "立即公开发布",
+          ],
+          index=0,
+      )
+    yt_sch_bj_dt = None
+    if "定时发布" in yt_mode:
+      with yt_c2:
+        yt_date = st.date_input(
+            "发布日期（北京时间）", value=def_yt_bj.date(), key="yt_d"
+        )
+      with yt_c3:
+        yt_time = st.time_input(
+            "发布时间（北京时间）",
+            value=def_yt_bj.time().replace(second=0, microsecond=0),
+            key="yt_t",
+        )
+      yt_sch_bj_dt = datetime.datetime.combine(yt_date, yt_time, tzinfo=BJ_TZ)
+      yt_est_str = yt_sch_bj_dt.astimezone(EST_TZ).strftime("%m-%d %H:%M")
+    else:
+      yt_est_str = "立即公开"
+
+    yt_tags_preview = " ".join(get_yt_auto_hashtags_preview()) or "无"
+    st.caption(
+        f"⏰ 美东时间：**{yt_est_str}** ｜ 🏷️ 自动挂载话题标签：**{yt_tags_preview}**"
+    )
+
+  with yt_right:
+    st.write("")
+    st.write("")
+    if st.button(
+        "📺 独立发布到 YouTube",
+        disabled=(final_mp4_path is None),
+        use_container_width=True,
+    ):
+      with st.spinner("正在上传至 YouTube..."):
+        try:
+          ok, res = execute_youtube_publish(
+              yt_sch_bj_dt,
+              st.session_state.get("adv_bili_tid", 201),
+              st.session_state.get("adv_kids", False),
+          )
+        except Exception as e:
+          ok, res = False, str(e)
+        save_latest_publish_result(
+            "YouTube", ok, res, f"https://youtu.be/{res}" if ok else ""
+        )
+        st.rerun()
+
+# -------------------- 第 2 行：Bilibili --------------------
+with st.container(border=True):
+  bili_left, bili_right = st.columns([3.2, 1])
+  with bili_left:
+    st.markdown("#### 🅱️ Bilibili 哔哩哔哩")
+    bi_c1, bi_c2, bi_c3 = st.columns([1.6, 1, 1])
+    with bi_c1:
+      bili_mode = st.selectbox(
+          "Bilibili 发布方式",
+          [
+              "定时发布（默认：最近的北京时间 19:00）",
+              "立即发布（审核后自动公开）",
+          ],
+          index=0,
+      )
+    bili_sch_bj_dt = None
+    if "定时发布" in bili_mode:
+      with bi_c2:
+        bili_date = st.date_input(
+            "发布日期（北京时间）", value=def_bili_bj.date(), key="bili_d"
+        )
+      with bi_c3:
+        bili_time = st.time_input(
+            "发布时间（北京时间）",
+            value=def_bili_bj.time().replace(second=0, microsecond=0),
+            key="bili_t",
+        )
+      bili_sch_bj_dt = datetime.datetime.combine(
+          bili_date, bili_time, tzinfo=BJ_TZ
+      )
+      bili_time_tip = bili_sch_bj_dt.strftime("%Y-%m-%d %H:%M")
+    else:
+      bili_time_tip = "立即投稿"
+
+    st.caption(
+        f"⏰ 北京时间：**{bili_time_tip}** ｜ 🔥 发布时静默自动匹配并绑定最相关官方热门话题"
+    )
+
+  with bili_right:
+    st.write("")
+    st.write("")
+    if st.button(
+        "🅱️ 独立发布到 Bilibili",
+        disabled=(final_mp4_path is None),
+        use_container_width=True,
+    ):
+      with st.spinner("正在匹配热门话题并投稿至 Bilibili..."):
+        try:
+          ok, res = execute_bilibili_publish(
+              bili_sch_bj_dt,
+              st.session_state.get("adv_bili_tid", 201),
+              st.session_state.get("adv_bili_orig", True),
+          )
+        except Exception as e:
+          ok, res = False, str(e)
+        bv_only = res.split("（")[0].strip() if ok else ""
+        save_latest_publish_result(
+            "Bilibili",
+            ok,
+            res,
+            (
+                f"https://www.bilibili.com/video/{bv_only}"
+                if bv_only.startswith("BV")
+                else (
+                    "https://member.bilibili.com/platform/upload-manager/article"
+                    if ok
+                    else ""
+                )
+            ),
+        )
+        st.rerun()
+
+with st.expander("展开特殊参数微调（B站分区、原创声明、儿童属性）", expanded=False):
+  adv_c1, adv_c2, adv_c3 = st.columns(3)
+  with adv_c1:
+    bili_tid = st.selectbox(
+        "B站分区",
+        options=list(BILI_ZONES.keys()),
+        format_func=lambda k: BILI_ZONES[k],
+        index=0,
+        key="adv_bili_tid",
+    )
+  with adv_c2:
+    bili_reprint = st.checkbox(
+        "B站声明为原创投稿", value=True, key="adv_bili_orig"
+    )
+  with adv_c3:
+    made_for_kids = st.checkbox(
+        "YouTube 设为儿童专属内容", value=False, key="adv_kids"
+    )
+
+st.write("")
+# -------------------- 最底部：一键全平台总发布按钮 --------------------
 if st.button(
-    "🚀 一键同步发布到 YouTube + Bilibili（按上方设定时间自动定时）",
+    "🚀 一键同步发布到全平台（YouTube + Bilibili）",
     type="primary",
     disabled=(final_mp4_path is None),
     use_container_width=True,
 ):
-  with st.status("正在推送至双平台...", expanded=True) as status_box:
+  with st.status("正在推送至全平台...", expanded=True) as status_box:
     st.write("⏳ [1/2] 正在连接 YouTube 并上传视频...")
     try:
-      yt_ok, yt_res = execute_youtube_publish()
+      yt_ok, yt_res = execute_youtube_publish(
+          yt_sch_bj_dt, bili_tid, made_for_kids
+      )
     except Exception as e:
       yt_ok, yt_res = False, str(e)
     save_latest_publish_result(
@@ -803,18 +1006,21 @@ if st.button(
     )
     st.write(f"{'✅ YouTube 完成' if yt_ok else '❌ YouTube 失败'}：{yt_res}")
 
-    st.write("⏳ [2/2] 正在连接 Bilibili 并上传稿件（最长等待 90 秒）...")
+    st.write("⏳ [2/2] 正在自动匹配热门话题并投稿至 Bilibili...")
     try:
-      bili_ok, bili_res = execute_bilibili_publish()
+      bili_ok, bili_res = execute_bilibili_publish(
+          bili_sch_bj_dt, bili_tid, bili_reprint
+      )
     except Exception as e:
       bili_ok, bili_res = False, str(e)
+    bv_only = bili_res.split("（")[0].strip() if bili_ok else ""
     save_latest_publish_result(
         "Bilibili",
         bili_ok,
         bili_res,
         (
-            f"https://www.bilibili.com/video/{bili_res}"
-            if (bili_ok and str(bili_res).startswith("BV"))
+            f"https://www.bilibili.com/video/{bv_only}"
+            if bv_only.startswith("BV")
             else (
                 "https://member.bilibili.com/platform/upload-manager/article"
                 if bili_ok
@@ -825,60 +1031,16 @@ if st.button(
     st.write(f"{'✅ Bilibili 完成' if bili_ok else '❌ Bilibili 失败'}：{bili_res}")
 
     status_box.update(
-        label="双平台推送执行完毕！",
+        label="全平台推送执行完毕！",
         state="complete" if (yt_ok and bili_ok) else "error",
     )
     if yt_ok and bili_ok:
       st.balloons()
 
-sub_b1, sub_b2 = st.columns(2)
-with sub_b1:
-  if st.button(
-      "📺 仅单独发布到 YouTube",
-      disabled=(final_mp4_path is None),
-      use_container_width=True,
-  ):
-    with st.spinner("正在上传至 YouTube..."):
-      try:
-        ok, res = execute_youtube_publish()
-      except Exception as e:
-        ok, res = False, str(e)
-      save_latest_publish_result(
-          "YouTube", ok, res, f"https://youtu.be/{res}" if ok else ""
-      )
-      st.rerun()
-
-with sub_b2:
-  if st.button(
-      "🅱️ 仅单独发布到 Bilibili",
-      disabled=(final_mp4_path is None),
-      use_container_width=True,
-  ):
-    with st.spinner("正在投稿至 Bilibili..."):
-      try:
-        ok, res = execute_bilibili_publish()
-      except Exception as e:
-        ok, res = False, str(e)
-      save_latest_publish_result(
-          "Bilibili",
-          ok,
-          res,
-          (
-              f"https://www.bilibili.com/video/{res}"
-              if (ok and str(res).startswith("BV"))
-              else (
-                  "https://member.bilibili.com/platform/upload-manager/article"
-                  if ok
-                  else ""
-              )
-          ),
-      )
-      st.rerun()
-
 st.divider()
 
 # ==============================================================================
-# 📋 8. 本次最新发布状态（每个平台仅保留最新 1 条结果）
+# 📋 7. 本次最新发布状态（每个平台仅保留最新 1 条结果）
 # ==============================================================================
 st.subheader("4. 最新发布状态")
 if os.path.exists(HISTORY_FILE):
@@ -893,7 +1055,7 @@ if os.path.exists(HISTORY_FILE):
         if info.get("ok"):
           st.success(
               f"✅ **{plat} 发布成功**（{info.get('time')}）｜ "
-              f"视频 ID/BV：`{info.get('detail')}` ｜"
+              f"结果：`{info.get('detail')}` ｜"
               f" [打开查看]({info.get('url')})"
           )
         else:

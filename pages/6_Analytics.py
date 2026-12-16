@@ -424,32 +424,81 @@ async def _fetch_bili_async(max_videos: int = 50) -> dict:
 def fetch_bilibili_full_analytics(max_videos: int = 50) -> dict:
   return asyncio.run(_fetch_bili_async(max_videos))
 
-
 # ==============================================================================
-# 📈 4. 每日独立数据趋势组件 & 单个视频独立小表格组件
+# 📈 4. 近 30 天每日累计总数量折线图 & 单个视频独立小表格组件
 # ==============================================================================
-def render_yt_daily_section(daily_30d_res: dict):
-  """展示 YouTube 近 30 天每日独立产生的数据（纯当日独立值，绝不掺杂累计值）"""
-  st.subheader("📅 近 30 天每日独立数据（纯当日数据 · 不含累计值）")
-  if "error" in daily_30d_res:
-    st.warning(daily_30d_res["error"])
+def render_30d_cumulative_chart(
+    videos: list[dict],
+    time_key: str,
+    view_key: str,
+    col_b_key: str,
+    col_c_key: str,
+    label_view: str,
+    label_b: str,
+    label_c: str,
+):
+  """绘制近 30 天（连续每一天）账号每日累计总数量的总体折线图"""
+  st.subheader("📈 近 30 天账号每日累计总量趋势")
+  if not videos:
+    st.info("暂无视频数据，无法生成趋势折线图。")
     return
 
-  records = daily_30d_res.get("records", [])
-  if not records:
-    st.info("暂无近 30 天每日数据。")
+  df = pd.DataFrame(videos)
+  df["发布日期"] = df[time_key].astype(str).str.slice(0, 10)
+  valid_df = df[df["发布日期"].str.len() == 10].copy()
+  if valid_df.empty:
+    st.info("暂无有效日期数据。")
     return
 
-  daily_df = pd.DataFrame(records)
-  c_chart, c_table = st.columns([1.45, 1])
+  # 按发布日期汇总当天发布视频的指标
+  grouped = valid_df.groupby("发布日期", as_index=False).agg(
+      v_sum=(view_key, "sum"),
+      b_sum=(col_b_key, "sum"),
+      c_sum=(col_c_key, "sum"),
+  )
+
+  # 构造最近 30 天连续自然日历（每一天都显示，不跳日期）
+  today_bj = datetime.datetime.now(BJ_TZ).date()
+  start_day = today_bj - datetime.timedelta(days=29)
+  start_str = start_day.strftime("%Y-%m-%d")
+
+  # 30 天之前的历史累计底数
+  before_df = grouped[grouped["发布日期"] < start_str]
+  base_v = int(before_df["v_sum"].sum()) if not before_df.empty else 0
+  base_b = int(before_df["b_sum"].sum()) if not before_df.empty else 0
+  base_c = int(before_df["c_sum"].sum()) if not before_df.empty else 0
+
+  full_dates = pd.DataFrame(
+      {
+          "日期": pd.date_range(start=start_day, end=today_bj, freq="D").strftime(
+              "%Y-%m-%d"
+          )
+      }
+  )
+  daily_df = (
+      full_dates.merge(
+          grouped, left_on="日期", right_on="发布日期", how="left"
+      )
+      .drop(columns=["发布日期"])
+      .fillna(0)
+  )
+
+  # 计算每天截至当日的累计总数量
+  daily_df[label_view] = base_v + daily_df["v_sum"].astype(int).cumsum()
+  daily_df[label_b] = base_b + daily_df["b_sum"].astype(int).cumsum()
+  daily_df[label_c] = base_c + daily_df["c_sum"].astype(int).cumsum()
+
+  c_chart, c_table = st.columns([1.5, 1])
   with c_chart:
-    chart_df = daily_df.set_index("日期")[
-        ["当日观看量", "当日点赞数", "当日评论数"]
-    ]
-    st.line_chart(chart_df, use_container_width=True)
+    st.line_chart(
+        daily_df.set_index("日期")[[label_view, label_b, label_c]],
+        use_container_width=True,
+    )
   with c_table:
     st.dataframe(
-        daily_df.sort_values("日期", ascending=False),
+        daily_df[["日期", label_view, label_b, label_c]].sort_values(
+            "日期", ascending=False
+        ),
         use_container_width=True,
         hide_index=True,
         height=310,
@@ -457,7 +506,7 @@ def render_yt_daily_section(daily_30d_res: dict):
 
 
 def render_individual_video_cards(videos: list[dict], platform: str):
-  """每个视频独立卡片 + 专属小表格展示单条视频累计表现"""
+  """每个视频独立卡片 + 专属小表格展示单条视频数据"""
   st.subheader(f"🎬 单个视频独立数据明细（共 {len(videos)} 条）")
   for idx, v in enumerate(videos, start=1):
     with st.container(border=True):
@@ -509,7 +558,7 @@ def render_individual_video_cards(videos: list[dict], platform: str):
 
 
 # ==============================================================================
-# 📊 5. 页面渲染：双平台总览 + YouTube 每日独立报表 + 单个视频小表格
+# 📊 5. 页面渲染：双平台总览 + 每日累计总量折线图 + 单个视频小表格
 # ==============================================================================
 tab_yt, tab_bili = st.tabs(
     ["📺 YouTube 频道全部数据", "🅱️ Bilibili 账号全部数据"]
@@ -517,7 +566,7 @@ tab_yt, tab_bili = st.tabs(
 
 # -------------------- YouTube 标签页 --------------------
 with tab_yt:
-  with st.spinner("正在从 api 配置表连接并拉取 YouTube 频道及每日数据..."):
+  with st.spinner("正在从 api 配置表连接并拉取 YouTube 频道数据..."):
     try:
       yt_data = fetch_youtube_full_analytics(50)
     except Exception as e:
@@ -540,7 +589,16 @@ with tab_yt:
     m5.metric("视频累计总评论", f"{total_comments_yt:,}")
 
     st.divider()
-    render_yt_daily_section(yt_data.get("daily_30d", {}))
+    render_30d_cumulative_chart(
+        v_yt,
+        time_key="发布时间",
+        view_key="观看量",
+        col_b_key="点赞数",
+        col_c_key="评论数",
+        label_view="累计总观看",
+        label_b="累计总点赞",
+        label_c="累计总评论",
+    )
 
     if v_yt:
       st.divider()
@@ -569,6 +627,18 @@ with tab_bili:
     bm3.metric("已公开稿件数", f"{s_b['video_count']}")
     bm4.metric("累计总弹幕", f"{s_b['total_danmaku']:,}")
     bm5.metric("累计总评论", f"{s_b['total_comment']:,}")
+
+    st.divider()
+    render_30d_cumulative_chart(
+        v_b,
+        time_key="投稿时间",
+        view_key="播放量",
+        col_b_key="弹幕数",
+        col_c_key="评论数",
+        label_view="累计总播放",
+        label_b="累计总弹幕",
+        label_c="累计总评论",
+    )
 
     if v_b:
       st.divider()

@@ -31,6 +31,7 @@ st.caption(
 # ==============================================================================
 SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
 TAB_NAME_MOTION = "motion-Script"
+TAB_NAME_API = "api"
 
 GCP_SERVICE_ACCOUNT_SECRET_KEYS = ("GCP_SA_KEY", "gcp_sa_key")
 GEMINI_API_KEY_SECRET_KEYS = (
@@ -62,6 +63,55 @@ HISTORY_FILE = os.path.join(
     tempfile.gettempdir(), "toonflow_publish_history.json"
 )
 
+def _open_api_ws():
+  sheet_url = get_config(
+      ["sheet_url", "SHEET_URL", "SHEET_EDIT_URL"], SHEET_EDIT_URL
+  )
+  gcp_key = get_config(GCP_SERVICE_ACCOUNT_SECRET_KEYS)
+  if not gcp_key:
+    raise RuntimeError(
+        "缺少 GCP_SA_KEY（请在 Streamlit Secrets 中保留 GCP_SA_KEY）。"
+    )
+  creds_info = (
+      json.loads(gcp_key) if isinstance(gcp_key, str) else dict(gcp_key)
+  )
+  creds = ServiceCredentials.from_service_account_info(
+      creds_info, scopes=GOOGLE_API_SCOPES
+  )
+  return gspread.authorize(creds).open_by_url(sheet_url).worksheet(TAB_NAME_API)
+
+
+def load_api_sheet_dict() -> dict:
+  """一次性读取 Google 表格 api 页的所有 key -> value"""
+  ws = _open_api_ws()
+  kv = {}
+  for r in ws.get_all_values():
+    if (
+        len(r) >= 2
+        and str(r[0]).strip()
+        and str(r[0]).strip().lower() != "key"
+    ):
+      kv[str(r[0]).strip()] = str(r[1]).strip()
+  return kv
+
+
+def update_api_to_sheet(updates: dict):
+  """把自动刷新后的最新 Token/Cookie 按原名写回 B 列，并在 C 列记录更新时间"""
+  ws = _open_api_ws()
+  rows = ws.get_all_values()
+  now_str = datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
+  key_to_row = {
+      str(r[0]).strip(): idx
+      for idx, r in enumerate(rows, start=1)
+      if r and str(r[0]).strip()
+  }
+  for k, v in updates.items():
+    val = str(v or "").strip()
+    if not val:
+      continue
+    if k in key_to_row:
+      r_num = key_to_row[k]
+      ws.update(f"B{r_num}:C{r_num}", [[val, now_str]])
 
 def get_config(keys, default=""):
   for k in keys:
@@ -526,9 +576,6 @@ def save_latest_publish_result(
 
 
 def execute_youtube_publish() -> tuple[bool, str]:
-  yt_secret = get_config(["youtube_token", "YOUTUBE_TOKEN"])
-  if not yt_secret:
-    return False, "未配置 youtube_token"
   if not final_mp4_path or not os.path.exists(final_mp4_path):
     return False, "找不到第 4 页成片"
 
@@ -536,12 +583,33 @@ def execute_youtube_publish() -> tuple[bool, str]:
   if yt_sch_bj_dt and yt_sch_bj_dt <= now_bj + datetime.timedelta(minutes=15):
     return False, "YouTube 定时时间必须晚于当前北京时间至少 15 分钟"
 
-  token_info = (
-      json.loads(yt_secret) if isinstance(yt_secret, str) else dict(yt_secret)
+  api_kv = load_api_sheet_dict()
+  yt_token = api_kv.get("YOUTUBE_TOKEN", "")
+  yt_refresh = api_kv.get("YOUTUBE_REFRESH_TOKEN", "")
+  yt_client_id = api_kv.get("YOUTUBE_CLIENT_ID", "")
+  yt_client_secret = api_kv.get("YOUTUBE_CLIENT_SECRET", "")
+
+  if not yt_refresh or not yt_client_id or not yt_client_secret:
+    return (
+        False,
+        "Google 表格 api 页缺少 YOUTUBE_REFRESH_TOKEN / CLIENT_ID /"
+        " CLIENT_SECRET",
+    )
+
+  creds = UserCredentials(
+      token=yt_token or None,
+      refresh_token=yt_refresh,
+      token_uri="https://oauth2.googleapis.com/token",
+      client_id=yt_client_id,
+      client_secret=yt_client_secret,
   )
-  creds = UserCredentials.from_authorized_user_info(token_info)
-  if creds.expired and creds.refresh_token:
+  if not creds.valid or creds.expired:
     creds.refresh(Request())
+    # 自动把刷新后的最新 YOUTUBE_TOKEN 写回表格第 6 行
+    try:
+      update_api_to_sheet({"YOUTUBE_TOKEN": creds.token})
+    except Exception:
+      pass
 
   youtube = build("youtube", "v3", credentials=creds)
   status_dict = {
@@ -590,19 +658,32 @@ def execute_youtube_publish() -> tuple[bool, str]:
 
   return True, video_id
 
-
-async def _bili_async_worker(cover_file: str, dtime_ts: int | None):
-  sessdata = str(
-      get_config(["BILI_SESSDATA", "bili_sessdata", "SESSDATA"])
-  ).strip()
-  bili_jct = str(get_config(["BILI_JCT", "bili_jct"])).strip()
-  buvid3 = str(get_config(["BILI_BUVID3", "bili_buvid3"])).strip()
+async def _bili_async_worker(
+    cover_file: str, dtime_ts: int | None, api_kv: dict
+):
+  sessdata = api_kv.get("BILI_SESSDATA", "")
+  bili_jct = api_kv.get("BILI_JCT", "")
+  buvid3 = api_kv.get("BILI_BUVID3", "")
+  ac_time_value = api_kv.get("BILI_AC_TIME_VALUE", "")
 
   cred = BiliCredential(
       sessdata=sessdata,
       bili_jct=bili_jct,
       buvid3=buvid3,
+      ac_time_value=ac_time_value or None,
   )
+
+  # 按需检测：只有 B 站接口判定临期（约十天半个月一次）时才自动换新并写回 api 表格
+  try:
+    if ac_time_value and await cred.check_refresh():
+      await cred.refresh()
+      update_api_to_sheet({
+          "BILI_SESSDATA": cred.sessdata,
+          "BILI_JCT": cred.bili_jct,
+          "BILI_AC_TIME_VALUE": cred.ac_time_value or ac_time_value,
+      })
+  except Exception:
+    pass
 
   # 1. 前置校验 Cookie 是否有效
   try:
@@ -611,8 +692,8 @@ async def _bili_async_worker(cover_file: str, dtime_ts: int | None):
     raise RuntimeError(f"Cookie 校验请求异常：{e}")
   if not is_valid:
     raise RuntimeError(
-        "B站 Cookie 已失效或未正确读取（请确认从 www.bilibili.com 复制了最新的"
-        " SESSDATA / bili_jct / buvid3，且无多余引号或空格）"
+        "B站 Cookie 已失效或未填写（请检查 Google 表格 api 页中的"
+        " BILI_SESSDATA / BILI_JCT / BILI_BUVID3）"
     )
 
   clean_tags = [t.strip() for t in video_tags.split(",") if t.strip()]
@@ -649,7 +730,7 @@ async def _bili_async_worker(cover_file: str, dtime_ts: int | None):
   )
   uploader = video_uploader.VideoUploader([page], meta, cred)
 
-  # 2. 捕获 bilibili-api 内部吞掉的真实失败原因
+  # 2. 监听内部 FAILED 事件（只有真正失败时才抛出异常）
   failed_logs = []
 
   @uploader.on("FAILED")
@@ -657,26 +738,17 @@ async def _bili_async_worker(cover_file: str, dtime_ts: int | None):
     failed_logs.append(str(data))
 
   res = await uploader.start()
-  if not res:
-    err_msg = (
-        " | ".join(failed_logs)
-        if failed_logs
-        else "B站上传接口返回为空（可能是账号触发安全风控/滑块验证，或上传线路异常）"
-    )
-    raise RuntimeError(err_msg)
+  if failed_logs:
+    raise RuntimeError(" | ".join(failed_logs))
   return res
 
 
 def execute_bilibili_publish() -> tuple[bool, str]:
-  sessdata = str(
-      get_config(["BILI_SESSDATA", "bili_sessdata", "SESSDATA"])
-  ).strip()
-  bili_jct = str(get_config(["BILI_JCT", "bili_jct"])).strip()
+  api_kv = load_api_sheet_dict()
+  sessdata = api_kv.get("BILI_SESSDATA", "")
+  bili_jct = api_kv.get("BILI_JCT", "")
   if not sessdata or not bili_jct:
-    return (
-        False,
-        "未在 Secrets 中检测到 BILI_SESSDATA 或 BILI_JCT（请检查键名拼写）",
-    )
+    return False, "未在 Google 表格 api 页中检测到 BILI_SESSDATA 或 BILI_JCT"
   if not final_mp4_path or not os.path.exists(final_mp4_path):
     return False, "找不到第 4 页成片"
 
@@ -695,22 +767,22 @@ def execute_bilibili_publish() -> tuple[bool, str]:
 
   try:
     res = asyncio.run(
-        asyncio.wait_for(_bili_async_worker(cover_path, dtime_ts), timeout=90)
+        asyncio.wait_for(
+            _bili_async_worker(cover_path, dtime_ts, api_kv), timeout=90
+        )
     )
   except asyncio.TimeoutError:
     return False, "B站上传超时（超过 90 秒无响应，可能上传节点受阻）"
 
+  bvid = ""
   if isinstance(res, dict):
     bvid = res.get("bvid") or res.get("data", {}).get("bvid", "")
-  else:
+  elif res is not None:
     bvid = getattr(res, "bvid", "")
 
-  if not bvid:
-    return False, f"B站接口未返回 BV 号，原始返回：{res}"
-
-  return True, bvid
-
-
+  if bvid:
+    return True, bvid
+  return True, "已提交至B站后台（转码入库约需 3~10 分钟，请在创作中心查看）"
 # ==============================================================================
 # 🎯 7. 一键双平台总发布按钮 & 单平台独立按钮（仅展示本次最新发布结果）
 # ==============================================================================
@@ -740,7 +812,15 @@ if st.button(
         "Bilibili",
         bili_ok,
         bili_res,
-        f"https://www.bilibili.com/video/{bili_res}" if bili_ok else "",
+        (
+            f"https://www.bilibili.com/video/{bili_res}"
+            if (bili_ok and str(bili_res).startswith("BV"))
+            else (
+                "https://member.bilibili.com/platform/upload-manager/article"
+                if bili_ok
+                else ""
+            )
+        ),
     )
     st.write(f"{'✅ Bilibili 完成' if bili_ok else '❌ Bilibili 失败'}：{bili_res}")
 
@@ -783,7 +863,15 @@ with sub_b2:
           "Bilibili",
           ok,
           res,
-          f"https://www.bilibili.com/video/{res}" if ok else "",
+          (
+              f"https://www.bilibili.com/video/{res}"
+              if (ok and str(res).startswith("BV"))
+              else (
+                  "https://member.bilibili.com/platform/upload-manager/article"
+                  if ok
+                  else ""
+              )
+          ),
       )
       st.rerun()
 

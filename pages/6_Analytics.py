@@ -488,22 +488,10 @@ def render_30d_cumulative_chart(
   daily_df[label_b] = base_b + daily_df["b_sum"].astype(int).cumsum()
   daily_df[label_c] = base_c + daily_df["c_sum"].astype(int).cumsum()
 
-  c_chart, c_table = st.columns([1.5, 1])
-  with c_chart:
-    st.line_chart(
-        daily_df.set_index("日期")[[label_view, label_b, label_c]],
-        use_container_width=True,
-    )
-  with c_table:
-    st.dataframe(
-        daily_df[["日期", label_view, label_b, label_c]].sort_values(
-            "日期", ascending=False
-        ),
-        use_container_width=True,
-        hide_index=True,
-        height=310,
-    )
-
+  st.line_chart(
+      daily_df.set_index("日期")[[label_view, label_b, label_c]],
+      use_container_width=True,
+  )
 
 def render_individual_video_cards(videos: list[dict], platform: str):
   """每个视频独立卡片 + 专属小表格展示单条视频数据"""

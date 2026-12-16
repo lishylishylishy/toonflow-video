@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import datetime
 import json
 import os
@@ -10,12 +11,13 @@ from google.oauth2.service_account import Credentials as ServiceCredentials
 from googleapiclient.discovery import build
 import gspread
 import pandas as pd
+import requests
 import streamlit as st
 
 st.set_page_config(page_title="全平台视频数据中心", page_icon="📊", layout="wide")
 st.title("📊 全平台账号与视频数据中心（6/6）")
 st.caption(
-    "直接从云端 api 配置表拉取 YouTube 频道与 Bilibili 账号的总体趋势及单条视频明细。"
+    "直接从云端 api 配置表拉取 YouTube 频道近 30 天每日独立报表、账号总览及单条视频明细。"
 )
 
 # ==============================================================================
@@ -106,8 +108,75 @@ with col_top2:
 
 
 # ==============================================================================
-# 📺 2. YouTube 频道总数据 & 所有视频明细拉取（从 api 表格读取并自动刷新）
+# 📺 2. YouTube 频道总览 + 近 30 天每日独立报表 + 视频明细拉取
 # ==============================================================================
+def _fetch_yt_daily_analytics_30d(creds: UserCredentials) -> dict:
+  """调用 YouTube Analytics API 拉取近 30 天每天独立产生的观看、点赞、评论"""
+  today_dt = datetime.datetime.now(BJ_TZ).date()
+  start_dt = today_dt - datetime.timedelta(days=29)
+  start_str = start_dt.strftime("%Y-%m-%d")
+  end_str = today_dt.strftime("%Y-%m-%d")
+
+  try:
+    yt_analytics = build("youtubeAnalytics", "v2", credentials=creds)
+    resp = (
+        yt_analytics.reports()
+        .query(
+            ids="channel==MINE",
+            startDate=start_str,
+            endDate=end_str,
+            metrics="views,likes,comments",
+            dimensions="day",
+            sort="day",
+        )
+        .execute()
+    )
+  except Exception as e:
+    err_msg = str(e)
+    if (
+        "403" in err_msg
+        or "insufficientPermissions" in err_msg
+        or "accessNotConfigured" in err_msg
+    ):
+      return {
+          "error": (
+              "尚未开通 YouTube Analytics 每日报表权限：请在 Google Cloud 启用"
+              "「YouTube Analytics API」，并在重新生成 YOUTUBE_REFRESH_TOKEN"
+              " 时勾选「https://www.googleapis.com/auth/yt-analytics.readonly」权限。"
+          )
+      }
+    return {"error": f"每日报表拉取异常：{err_msg}"}
+
+  raw_rows = resp.get("rows", [])
+  api_map = {}
+  for row in raw_rows:
+    # row 格式: [day, views, likes, comments]
+    if len(row) >= 4:
+      api_map[str(row[0])] = {
+          "当日观看量": int(row[1] or 0),
+          "当日点赞数": int(row[2] or 0),
+          "当日评论数": int(row[3] or 0),
+      }
+
+  # 补全连续 30 天自然日历（当天无数据则如实记为 0，绝不跳日期、不掺杂累计值）
+  full_days = pd.date_range(start=start_dt, end=today_dt, freq="D").strftime(
+      "%Y-%m-%d"
+  )
+  records = []
+  for d_str in full_days:
+    day_stat = api_map.get(
+        d_str, {"当日观看量": 0, "当日点赞数": 0, "当日评论数": 0}
+    )
+    records.append({
+        "日期": d_str,
+        "当日观看量": day_stat["当日观看量"],
+        "当日点赞数": day_stat["当日点赞数"],
+        "当日评论数": day_stat["当日评论数"],
+    })
+
+  return {"records": records}
+
+
 @st.cache_data(ttl=300, show_spinner=False)
 def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
   api_kv = load_api_sheet_dict()
@@ -151,7 +220,7 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
     if "insufficientPermissions" in err_str or "403" in err_str:
       return {
           "error": (
-              "当前 YOUTUBE_REFRESH_TOKEN 缺少读取权限（youtube.readonly），"
+              "当前 YOUTUBE_REFRESH_TOKEN 缺少频道读取权限（youtube.readonly），"
               "请确认授权时勾选了频道只读权限。"
           )
       }
@@ -177,6 +246,10 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
       "video_count": int(ch_stats.get("videoCount", 0)),
   }
 
+  # 拉取近 30 天每日独立报表（纯当日数据）
+  daily_30d_res = _fetch_yt_daily_analytics_30d(creds)
+
+  # 拉取所有视频基础信息与单条视频明细
   video_ids = []
   next_page_token = None
   while uploads_playlist_id and len(video_ids) < max_videos:
@@ -211,7 +284,6 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
       stat = v.get("statistics", {})
       status_obj = v.get("status", {})
       pub_raw = snip.get("publishedAt", "")[:16].replace("T", " ")
-      pub_date = snip.get("publishedAt", "")[:10]
       privacy = status_obj.get("privacyStatus", "")
       pub_at = status_obj.get("publishAt", "")
       state_label = (
@@ -231,18 +303,21 @@ def fetch_youtube_full_analytics(max_videos: int = 50) -> dict:
           "视频标题": snip.get("title", ""),
           "状态": state_label,
           "发布时间": pub_raw,
-          "发布日期": pub_date,
           "观看量": views,
           "点赞数": likes,
           "评论数": comments,
           "视频链接": f"https://youtu.be/{v['id']}",
       })
 
-  return {"summary": channel_summary, "videos": video_rows}
+  return {
+      "summary": channel_summary,
+      "daily_30d": daily_30d_res,
+      "videos": video_rows,
+  }
 
 
 # ==============================================================================
-# 🅱️ 3. Bilibili 账号总数据 & 所有投稿视频明细拉取（从 api 表格读取）
+# 🅱️ 3. Bilibili 账号总览 & 所有投稿视频明细拉取（含封面防盗链 Base64 处理）
 # ==============================================================================
 async def _fetch_bili_async(max_videos: int = 50) -> dict:
   api_kv = load_api_sheet_dict()
@@ -296,25 +371,35 @@ async def _fetch_bili_async(max_videos: int = 50) -> dict:
     total_comment += cmt_cnt
 
     created_ts = item.get("created", 0)
-    if created_ts:
-      dt_bj = datetime.datetime.fromtimestamp(created_ts, tz=BJ_TZ)
-      pub_time = dt_bj.strftime("%Y-%m-%d %H:%M")
-      pub_date = dt_bj.strftime("%Y-%m-%d")
-    else:
-      pub_time = ""
-      pub_date = ""
+    pub_time = (
+        datetime.datetime.fromtimestamp(created_ts, tz=BJ_TZ).strftime(
+            "%Y-%m-%d %H:%M"
+        )
+        if created_ts
+        else ""
+    )
 
     bvid = item.get("bvid", "")
     pic = item.get("pic", "")
     if pic.startswith("//"):
       pic = "https:" + pic
+    # 绕过 B站图床防盗链（Referer 限制），服务端转为 Base64 内嵌显示
+    if pic:
+      try:
+        img_resp = requests.get(
+            pic, headers={"User-Agent": "Mozilla/5.0"}, timeout=5
+        )
+        if img_resp.status_code == 200:
+          b64_str = base64.b64encode(img_resp.content).decode("utf-8")
+          pic = f"data:image/jpeg;base64,{b64_str}"
+      except Exception:
+        pass
 
     video_rows.append({
         "封面": pic,
         "视频标题": item.get("title", ""),
         "BV号": bvid,
         "投稿时间": pub_time,
-        "发布日期": pub_date,
         "播放量": play_cnt,
         "弹幕数": dm_cnt,
         "评论数": cmt_cnt,
@@ -341,49 +426,38 @@ def fetch_bilibili_full_analytics(max_videos: int = 50) -> dict:
 
 
 # ==============================================================================
-# 📈 4. 总体每日数据汇总图表 & 单个视频独立小表格渲染组件
+# 📈 4. 每日独立数据趋势组件 & 单个视频独立小表格组件
 # ==============================================================================
-def render_daily_aggregate_section(
-    df: pd.DataFrame, view_col: str, col_b: str, col_c: str
-):
-  """整体数据汇总：按日期统计每天的总观看/播放、点赞/弹幕、评论"""
-  if df is None or df.empty or "发布日期" not in df.columns:
+def render_yt_daily_section(daily_30d_res: dict):
+  """展示 YouTube 近 30 天每日独立产生的数据（纯当日独立值，绝不掺杂累计值）"""
+  st.subheader("📅 近 30 天每日独立数据（纯当日数据 · 不含累计值）")
+  if "error" in daily_30d_res:
+    st.warning(daily_30d_res["error"])
     return
 
-  valid_df = df[df["发布日期"] != ""].copy()
-  if valid_df.empty:
+  records = daily_30d_res.get("records", [])
+  if not records:
+    st.info("暂无近 30 天每日数据。")
     return
 
-  daily_df = (
-      valid_df.groupby("发布日期", as_index=False)
-      .agg(
-          发布视频数=("视频标题", "count"),
-          **{
-              f"当日{view_col}": (view_col, "sum"),
-              f"当日{col_b}": (col_b, "sum"),
-              f"当日{col_c}": (col_c, "sum"),
-          },
-      )
-      .sort_values("发布日期", ascending=True)
-  )
-
-  st.markdown("#### 📅 整体数据概览（按日汇总：观看/播放 · 点赞/弹幕 · 评论）")
-  c_chart1, c_chart2 = st.columns([1.4, 1])
-  with c_chart1:
-    chart_data = daily_df.set_index("发布日期")[
-        [f"当日{view_col}", f"当日{col_b}", f"当日{col_c}"]
+  daily_df = pd.DataFrame(records)
+  c_chart, c_table = st.columns([1.45, 1])
+  with c_chart:
+    chart_df = daily_df.set_index("日期")[
+        ["当日观看量", "当日点赞数", "当日评论数"]
     ]
-    st.line_chart(chart_data, use_container_width=True)
-  with c_chart2:
+    st.line_chart(chart_df, use_container_width=True)
+  with c_table:
     st.dataframe(
-        daily_df.sort_values("发布日期", ascending=False),
+        daily_df.sort_values("日期", ascending=False),
         use_container_width=True,
         hide_index=True,
+        height=310,
     )
 
 
 def render_individual_video_cards(videos: list[dict], platform: str):
-  """每个视频独立卡片 + 专属小表格展示单条视频数据"""
+  """每个视频独立卡片 + 专属小表格展示单条视频累计表现"""
   st.subheader(f"🎬 单个视频独立数据明细（共 {len(videos)} 条）")
   for idx, v in enumerate(videos, start=1):
     with st.container(border=True):
@@ -435,7 +509,7 @@ def render_individual_video_cards(videos: list[dict], platform: str):
 
 
 # ==============================================================================
-# 📊 5. 页面渲染：双平台总览指标 + 每日整体数据 + 单个视频小表格
+# 📊 5. 页面渲染：双平台总览 + YouTube 每日独立报表 + 单个视频小表格
 # ==============================================================================
 tab_yt, tab_bili = st.tabs(
     ["📺 YouTube 频道全部数据", "🅱️ Bilibili 账号全部数据"]
@@ -443,7 +517,7 @@ tab_yt, tab_bili = st.tabs(
 
 # -------------------- YouTube 标签页 --------------------
 with tab_yt:
-  with st.spinner("正在从 api 配置表连接并拉取 YouTube 频道数据..."):
+  with st.spinner("正在从 api 配置表连接并拉取 YouTube 频道及每日数据..."):
     try:
       yt_data = fetch_youtube_full_analytics(50)
     except Exception as e:
@@ -457,18 +531,18 @@ with tab_yt:
     total_likes_yt = sum(x["点赞数"] for x in v_yt)
     total_comments_yt = sum(x["评论数"] for x in v_yt)
 
-    st.subheader(f"频道总览：{s_yt['title']}")
+    st.subheader(f"频道历史总览：{s_yt['title']}")
     m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("频道总观看量", f"{s_yt['total_views']:,}")
+    m1.metric("历史总观看量", f"{s_yt['total_views']:,}")
     m2.metric("频道订阅数", f"{s_yt['subscribers']:,}")
     m3.metric("已发布视频数", f"{s_yt['video_count']}")
-    m4.metric("近期视频总点赞", f"{total_likes_yt:,}")
-    m5.metric("近期视频总评论", f"{total_comments_yt:,}")
+    m4.metric("视频累计总点赞", f"{total_likes_yt:,}")
+    m5.metric("视频累计总评论", f"{total_comments_yt:,}")
+
+    st.divider()
+    render_yt_daily_section(yt_data.get("daily_30d", {}))
 
     if v_yt:
-      df_yt = pd.DataFrame(v_yt)
-      st.divider()
-      render_daily_aggregate_section(df_yt, "观看量", "点赞数", "评论数")
       st.divider()
       render_individual_video_cards(v_yt, "YouTube")
     else:
@@ -488,18 +562,15 @@ with tab_bili:
     s_b = bili_data["summary"]
     v_b = bili_data["videos"]
 
-    st.subheader(f"UP主账号：{s_b['name']}（UID: {s_b['uid']}）")
+    st.subheader(f"UP主账号历史总览：{s_b['name']}（UID: {s_b['uid']}）")
     bm1, bm2, bm3, bm4, bm5 = st.columns(5)
-    bm1.metric("投稿总播放量", f"{s_b['total_play']:,}")
+    bm1.metric("投稿累计总播放", f"{s_b['total_play']:,}")
     bm2.metric("粉丝总数", f"{s_b['fans']:,}")
     bm3.metric("已公开稿件数", f"{s_b['video_count']}")
-    bm4.metric("总弹幕数", f"{s_b['total_danmaku']:,}")
-    bm5.metric("总评论数", f"{s_b['total_comment']:,}")
+    bm4.metric("累计总弹幕", f"{s_b['total_danmaku']:,}")
+    bm5.metric("累计总评论", f"{s_b['total_comment']:,}")
 
     if v_b:
-      df_bili = pd.DataFrame(v_b)
-      st.divider()
-      render_daily_aggregate_section(df_bili, "播放量", "弹幕数", "评论数")
       st.divider()
       render_individual_video_cards(v_b, "Bilibili")
     else:

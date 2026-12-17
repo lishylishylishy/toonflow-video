@@ -423,9 +423,9 @@ def generate_metadata_with_gemini(script_text: str, model_name: str) -> dict:
   prompt = f"""
 你是一个专业的短视频运营专家。请根据以下视频分镜脚本，生成极具吸引力的视频标题、简介和标签（同时适配 YouTube、Bilibili、抖音、小红书）。
 要求：
-1. 标题（title）：简短有力、制造悬念或直接点出核心价值（控制在 60 字以内，不要带书名号）。
-2. 简介（description）：清晰概括视频核心看点，分段合理。
-3. 标签（tags）：5~8 个高相关度关键词，用英文逗号分隔。
+1. 标题（title）：简短有力、制造悬念或直接点出核心价值，严格控制在 20 字以内（适配小红书标题上限，不要带书名号和句号）。
+2. 简介（description）：前两句直接抛出钩子，清晰概括视频核心看点，分段简短（适配手机端阅读）。
+3. 标签（tags）：5~6 个高相关度关键词（2个行业大词+3~4个精准痛点/内容词），用英文逗号分隔，不要带#号。
 
 请严格以纯 JSON 格式返回，不要包含任何 Markdown 代码块标记：
 {{"title": "...", "description": "...", "tags": "标签1,标签2,标签3"}}
@@ -1094,7 +1094,7 @@ with st.container(border=True):
         )
         st.rerun()
 
-# -------------------- 第 3 行：抖音（含实时登录状态灯） --------------------
+# -------------------- 第 3 行：抖音（含实时登录状态灯 + 网页内直接写入表格） --------------------
 dy_ok_state, dy_status_msg = check_cookie_status_cached(
     "Douyin", _cached_api_kv.get("DOUYIN_COOKIE", "")
 )
@@ -1110,9 +1110,23 @@ with st.container(border=True):
       else:
         st.error(f"🔴 {dy_status_msg}", icon=None)
     st.caption(
-        "💡 状态基于 Google 表格 `api` 页 `DOUYIN_COOKIE` 检测；过期时请打开"
-        " `creator.douyin.com` 点浏览器书签刷新。"
+        "💡 状态基于 Google 表格 `api` 页 `DOUYIN_COOKIE` 检测；红灯时点击下方展开填入即可自动写入表格。"
     )
+    with st.expander("🔑 更新抖音 Cookie（直接写入 Google 表格，无需打开表格）", expanded=not dy_ok_state):
+      dy_ck_input = st.text_area(
+          "粘贴从 creator.douyin.com（按 F12 → Network → 请求头 Cookie）复制的内容",
+          height=68,
+          key="input_dy_cookie",
+          placeholder="例如：passport_csrf_token=xxx; sessionid=xxx; ...",
+      )
+      if st.button("💾 写入表格并检测抖音状态", key="save_dy_cookie", use_container_width=True):
+        if dy_ck_input.strip():
+          update_api_to_sheet({"DOUYIN_COOKIE": dy_ck_input.strip()})
+          check_cookie_status_cached.clear()
+          st.success("✅ 已直接写入 Google 表格 `api` 页！正在刷新状态...")
+          st.rerun()
+        else:
+          st.warning("请先粘贴 Cookie 内容。")
   with dy_right:
     if st.button("🔄 重新检测抖音状态", key="recheck_dy", use_container_width=True):
       check_cookie_status_cached.clear()
@@ -1137,7 +1151,7 @@ with st.container(border=True):
         )
         st.rerun()
 
-# -------------------- 第 4 行：小红书（含实时登录状态灯） --------------------
+# -------------------- 第 4 行：小红书（含实时登录状态灯 + 网页内直接写入表格） --------------------
 xhs_ok_state, xhs_status_msg = check_cookie_status_cached(
     "Xiaohongshu", _cached_api_kv.get("XHS_COOKIE", "")
 )
@@ -1153,9 +1167,23 @@ with st.container(border=True):
       else:
         st.error(f"🔴 {xhs_status_msg}", icon=None)
     st.caption(
-        "💡 状态基于 Google 表格 `api` 页 `XHS_COOKIE` 检测；过期时请打开"
-        " `creator.xiaohongshu.com` 点浏览器书签刷新。"
+        "💡 状态基于 Google 表格 `api` 页 `XHS_COOKIE` 检测；红灯时点击下方展开填入即可自动写入表格。"
     )
+    with st.expander("🔑 更新小红书 Cookie（直接写入 Google 表格，无需打开表格）", expanded=not xhs_ok_state):
+      xhs_ck_input = st.text_area(
+          "粘贴从 creator.xiaohongshu.com（按 F12 → Network → 请求头 Cookie）复制的内容",
+          height=68,
+          key="input_xhs_cookie",
+          placeholder="例如：web_session=xxx; a1=xxx; ...",
+      )
+      if st.button("💾 写入表格并检测小红书状态", key="save_xhs_cookie", use_container_width=True):
+        if xhs_ck_input.strip():
+          update_api_to_sheet({"XHS_COOKIE": xhs_ck_input.strip()})
+          check_cookie_status_cached.clear()
+          st.success("✅ 已直接写入 Google 表格 `api` 页！正在刷新状态...")
+          st.rerun()
+        else:
+          st.warning("请先粘贴 Cookie 内容。")
   with xhs_right:
     if st.button(
         "🔄 重新检测小红书状态", key="recheck_xhs", use_container_width=True
@@ -1179,27 +1207,6 @@ with st.container(border=True):
             "https://creator.xiaohongshu.com/new/note-manager" if ok else "",
         )
         st.rerun()
-
-with st.expander("展开特殊参数微调（B站分区、原创声明、儿童属性）", expanded=False):
-  adv_c1, adv_c2, adv_c3 = st.columns(3)
-  with adv_c1:
-    bili_tid = st.selectbox(
-        "B站分区",
-        options=list(BILI_ZONES.keys()),
-        format_func=lambda k: BILI_ZONES[k],
-        index=0,
-        key="adv_bili_tid",
-    )
-  with adv_c2:
-    bili_reprint = st.checkbox(
-        "B站声明为原创投稿", value=True, key="adv_bili_orig"
-    )
-  with adv_c3:
-    made_for_kids = st.checkbox(
-        "YouTube 设为儿童专属内容", value=False, key="adv_kids"
-    )
-
-st.write("")
 # -------------------- 最底部：一键全平台总发布按钮 --------------------
 if st.button(
     "🚀 一键同步发布到全平台（YouTube + Bilibili + 抖音 + 小红书）",

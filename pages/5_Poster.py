@@ -110,27 +110,34 @@ def load_api_sheet_dict() -> dict:
       kv[str(r[0]).strip()] = str(r[1]).strip()
   return kv
 
-
 def update_api_to_sheet(updates: dict):
-  """把自动刷新后的最新 Token/Cookie 按原名写回 B 列，并在 C 列记录更新时间"""
-  ws = _open_api_ws()
-  rows = ws.get_all_values()
+  """把自动刷新后的最新 Token/Cookie 按原名写回 B 列，并在 C 列记录更新时间（带防报错重试）"""
   now_str = datetime.datetime.now(BJ_TZ).strftime("%Y-%m-%d %H:%M:%S")
-  key_to_row = {
-      str(r[0]).strip(): idx
-      for idx, r in enumerate(rows, start=1)
-      if r and str(r[0]).strip()
-  }
-  for k, v in updates.items():
-    val = str(v or "").strip()
-    if not val:
-      continue
-    if k in key_to_row:
-      r_num = key_to_row[k]
-      ws.update(f"B{r_num}:C{r_num}", [[val, now_str]])
-    else:
-      ws.append_row([k, val, now_str, "动态·Cookie自动回写"])
-
+  last_err = None
+  for _ in range(2):
+    try:
+      ws = _open_api_ws()
+      rows = ws.get_all_values()
+      key_to_row = {
+          str(r[0]).strip(): idx
+          for idx, r in enumerate(rows, start=1)
+          if r and str(r[0]).strip()
+      }
+      for k, v in updates.items():
+        val = str(v or "").strip()
+        if not val:
+          continue
+        if k in key_to_row:
+          r_num = key_to_row[k]
+          ws.update(f"B{r_num}:C{r_num}", [[val, now_str]])
+        else:
+          ws.append_row([k, val, now_str, "动态·Cookie自动回写"])
+      return
+    except Exception as e:
+      last_err = e
+      time.sleep(1.5)
+  if last_err:
+    raise RuntimeError(f"写入 Google 表格超时或失败，请稍后重试：{last_err}")
 
 def _merge_cookie_str(old_cookie: str, resp_cookies) -> str:
   """将服务器响应头返回的 Set-Cookie 合并进旧 Cookie，实现自动接力续命"""
@@ -153,7 +160,7 @@ def _merge_cookie_str(old_cookie: str, resp_cookies) -> str:
 def check_cookie_status_cached(platform: str, cookie_str: str) -> tuple[bool, str]:
   """轻量检测抖音/小红书 Cookie 是否有效（缓存 5 分钟，避免打开页面卡顿）"""
   if not cookie_str or not cookie_str.strip():
-    return False, "未配置（请先打开创作者网页点一下书签同步）"
+    return False, "请在下方展开粘贴 Cookie 写入表格"
   headers = {
       "User-Agent": (
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -179,7 +186,7 @@ def check_cookie_status_cached(platform: str, cookie_str: str) -> tuple[bool, st
             except Exception:
               pass
           return True, f"登录状态正常（{nick}）"
-      return False, "Cookie 已过期，请打开抖音创作者后台点书签刷新"
+      return False, "Cookie 已过期，请在下方展开粘贴新 Cookie"
     elif platform == "Xiaohongshu":
       headers["Referer"] = "https://creator.xiaohongshu.com/new/home"
       resp = requests.get(
@@ -199,7 +206,7 @@ def check_cookie_status_cached(platform: str, cookie_str: str) -> tuple[bool, st
             except Exception:
               pass
           return True, f"登录状态正常（{nick}）"
-      return False, "Cookie 已过期，请打开小红书创作者后台点书签刷新"
+      return False, "Cookie 已过期，请在下方展开粘贴新 Cookie"
   except Exception as e:
     return False, f"检测请求异常（{e}）"
   return False, "未知平台"

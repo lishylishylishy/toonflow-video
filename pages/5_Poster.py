@@ -18,6 +18,7 @@ from googleapiclient.http import MediaFileUpload
 import gspread
 import requests
 import streamlit as st
+import re
 
 st.set_page_config(page_title="全自动视频发布中心", page_icon="🚀", layout="wide")
 st.title("🚀 全自动多平台发布中心（5/5）")
@@ -154,6 +155,32 @@ def _merge_cookie_str(old_cookie: str, resp_cookies) -> str:
   if not changed:
     return ""
   return "; ".join([f"{k}={v}" for k, v in jar.items()])
+
+
+def extract_cookie_from_input(raw_text: str) -> str:
+  """兼容两种粘贴方式：
+    1. 直接粘贴整段 Copy as cURL (bash) 命令，自动抠出里面的 Cookie（含 HttpOnly）
+    2. 直接粘贴纯 Cookie 字符串，自动清理多余前缀后返回
+    """
+  text = (raw_text or "").strip()
+  if not text:
+    return ""
+
+  # 情况 1：Chrome/Edge 复制的 cURL (bash) 常见格式 -b '...' 或 -b "..."
+  m = re.search(r"""-b\s+(['"])(.*?)\1""", text, re.DOTALL)
+  if m:
+    return m.group(2).strip()
+
+  # 情况 2：部分浏览器/版本的格式 -H 'cookie: ...'
+  m = re.search(
+      r"""-H\s+(['"])cookie:\s*(.*?)\1""", text, re.IGNORECASE | re.DOTALL
+  )
+  if m:
+    return m.group(2).strip()
+
+  # 情况 3：误带了前面的 "cookie:" 前缀
+  text = re.sub(r"""^cookie:\s*""", "", text, flags=re.IGNORECASE).strip()
+  return text
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -1120,20 +1147,30 @@ with st.container(border=True):
         "💡 状态基于 Google 表格 `api` 页 `DOUYIN_COOKIE` 检测；红灯时点击下方展开填入即可自动写入表格。"
     )
     with st.expander("🔑 更新抖音 Cookie（直接写入 Google 表格，无需打开表格）", expanded=not dy_ok_state):
+      st.markdown(
+          "粘贴从 [creator.douyin.com](https://creator.douyin.com)"
+          "（按 `F12` → `Network` → 检索 `notice` → 任意 notice 右键 `Copy` → `Copy as cURL (bash)`）复制的内容："
+      )
       dy_ck_input = st.text_area(
-          "点击[creator.douyin.com]creator.douyin.com（按 F12 → Network → 检索“notice” → Copy as cURL (bash)",
+          "抖音 Cookie 或 cURL 粘贴框",
           height=68,
           key="input_dy_cookie",
-          placeholder="例如：passport_csrf_token=xxx; sessionid=xxx; ...",
+          label_visibility="collapsed",
+          placeholder="直接粘贴整段 Copy as cURL (bash) 命令，或纯 Cookie 字符串...",
       )
       if st.button("💾 写入表格并检测抖音状态", key="save_dy_cookie", use_container_width=True):
-        if dy_ck_input.strip():
-          update_api_to_sheet({"DOUYIN_COOKIE": dy_ck_input.strip()})
-          check_cookie_status_cached.clear()
-          st.success("✅ 已直接写入 Google 表格 `api` 页！正在刷新状态...")
-          st.rerun()
+        clean_dy_ck = extract_cookie_from_input(dy_ck_input)
+        if clean_dy_ck and "=" in clean_dy_ck:
+          try:
+            with st.spinner("正在自动提取 Cookie 并写入 Google 表格..."):
+              update_api_to_sheet({"DOUYIN_COOKIE": clean_dy_ck})
+              check_cookie_status_cached.clear()
+            st.success("✅ 已自动筛选并写入 Google 表格 `api` 页！正在刷新状态...")
+            st.rerun()
+          except Exception as e:
+            st.error(f"写入失败：{e}")
         else:
-          st.warning("请先粘贴 Cookie 内容。")
+          st.warning("⚠️ 未能识别到有效 Cookie，请确认复制了 `Copy as cURL (bash)`。")
   with dy_right:
     if st.button("🔄 重新检测抖音状态", key="recheck_dy", use_container_width=True):
       check_cookie_status_cached.clear()
@@ -1177,20 +1214,30 @@ with st.container(border=True):
         "💡 状态基于 Google 表格 `api` 页 `XHS_COOKIE` 检测；红灯时点击下方展开填入即可自动写入表格。"
     )
     with st.expander("🔑 更新小红书 Cookie（直接写入 Google 表格，无需打开表格）", expanded=not xhs_ok_state):
+      st.markdown(
+          "粘贴从 [creator.xiaohongshu.com](https://creator.xiaohongshu.com)"
+          "（按 `F12` → `Network` → 检索任意请求 → 右键 `Copy` → `Copy as cURL (bash)`）复制的内容："
+      )
       xhs_ck_input = st.text_area(
-          "粘贴从 creator.xiaohongshu.com（按 F12 → Network → 请求头 Cookie）复制的内容",
+          "小红书 Cookie 或 cURL 粘贴框",
           height=68,
           key="input_xhs_cookie",
-          placeholder="例如：web_session=xxx; a1=xxx; ...",
+          label_visibility="collapsed",
+          placeholder="直接粘贴整段 Copy as cURL (bash) 命令，或纯 Cookie 字符串...",
       )
       if st.button("💾 写入表格并检测小红书状态", key="save_xhs_cookie", use_container_width=True):
-        if xhs_ck_input.strip():
-          update_api_to_sheet({"XHS_COOKIE": xhs_ck_input.strip()})
-          check_cookie_status_cached.clear()
-          st.success("✅ 已直接写入 Google 表格 `api` 页！正在刷新状态...")
-          st.rerun()
+        clean_xhs_ck = extract_cookie_from_input(xhs_ck_input)
+        if clean_xhs_ck and "=" in clean_xhs_ck:
+          try:
+            with st.spinner("正在自动提取 Cookie 并写入 Google 表格..."):
+              update_api_to_sheet({"XHS_COOKIE": clean_xhs_ck})
+              check_cookie_status_cached.clear()
+            st.success("✅ 已自动筛选并写入 Google 表格 `api` 页！正在刷新状态...")
+            st.rerun()
+          except Exception as e:
+            st.error(f"写入失败：{e}")
         else:
-          st.warning("请先粘贴 Cookie 内容。")
+          st.warning("⚠️ 未能识别到有效 Cookie，请确认复制了 `Copy as cURL (bash)`。")
   with xhs_right:
     if st.button(
         "🔄 重新检测小红书状态", key="recheck_xhs", use_container_width=True

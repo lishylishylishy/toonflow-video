@@ -1121,7 +1121,7 @@ with st.container(border=True):
     )
     with st.expander("🔑 更新抖音 Cookie（直接写入 Google 表格，无需打开表格）", expanded=not dy_ok_state):
       dy_ck_input = st.text_area(
-          "粘贴从 creator.douyin.com（按 F12 → Network → 请求头 Cookie）复制的内容",
+          "点击[creator.douyin.com]creator.douyin.com（按 F12 → Network → 检索“notice” → Copy as cURL (bash)",
           height=68,
           key="input_dy_cookie",
           placeholder="例如：passport_csrf_token=xxx; sessionid=xxx; ...",

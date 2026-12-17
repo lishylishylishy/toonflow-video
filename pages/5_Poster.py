@@ -212,7 +212,7 @@ def check_cookie_status_cached(platform: str, cookie_str: str) -> tuple[bool, st
               update_api_to_sheet({"DOUYIN_COOKIE": new_ck})
             except Exception:
               pass
-          return True, f"登录状态正常（{nick}）"
+          return True, f"登录（{nick}）"
       return False, "Cookie 已过期，请在下方展开粘贴新 Cookie"
     elif platform == "Xiaohongshu":
       headers["Referer"] = "https://creator.xiaohongshu.com/new/home"
@@ -232,7 +232,7 @@ def check_cookie_status_cached(platform: str, cookie_str: str) -> tuple[bool, st
               update_api_to_sheet({"XHS_COOKIE": new_ck})
             except Exception:
               pass
-          return True, f"登录状态正常（{nick}）"
+          return True, f"登录（{nick}）"
       return False, "Cookie 已过期，请在下方展开粘贴新 Cookie"
   except Exception as e:
     return False, f"检测请求异常（{e}）"

@@ -1215,7 +1215,7 @@ with st.container(border=True):
     )
     with st.expander("🔑 更新小红书 Cookie（直接写入 Google 表格，无需打开表格）", expanded=not xhs_ok_state):
       st.markdown(
-          "点击 [creator.xiaohongshu.com](https://creator.xiaohongshu.com)"Fetch/XHR 保持蓝色选中
+          "点击 [creator.xiaohongshu.com](https://creator.xiaohongshu.com)"
           "按 F12 → Network(保持Fetch/XHR) → 检索info → 任意请求 → 右键Copy → Copy as cURL(bash) → 填入"
       )
       xhs_ck_input = st.text_area(

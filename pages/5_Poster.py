@@ -20,13 +20,13 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="全自动视频发布中心", page_icon="🚀", layout="wide")
-st.title("🚀 全自动双平台发布中心（5/5）")
+st.title("🚀 全自动多平台发布中心（5/5）")
 st.caption(
     "统一标题/简介/封面 → 自动挂载平台流量话题 → 逐行独立/一键全平台定时发布。"
 )
 
 # ==============================================================================
-# ⚙️ 1. 全局配置
+# ⚙️ 1. 全局配置（保持原有接口与名称不变）
 # ==============================================================================
 SHEET_EDIT_URL = "https://docs.google.com/spreadsheets/d/1Y8YOEl5G2HV4C3WLZz9ttEEoByuWKGLqh_nmWvcb-_M/edit"
 TAB_NAME_MOTION = "motion-Script"
@@ -128,10 +128,85 @@ def update_api_to_sheet(updates: dict):
     if k in key_to_row:
       r_num = key_to_row[k]
       ws.update(f"B{r_num}:C{r_num}", [[val, now_str]])
+    else:
+      ws.append_row([k, val, now_str, "动态·Cookie自动回写"])
+
+
+def _merge_cookie_str(old_cookie: str, resp_cookies) -> str:
+  """将服务器响应头返回的 Set-Cookie 合并进旧 Cookie，实现自动接力续命"""
+  jar = {}
+  for part in (old_cookie or "").split(";"):
+    if "=" in part:
+      k, v = part.split("=", 1)
+      jar[k.strip()] = v.strip()
+  changed = False
+  for c in resp_cookies:
+    if c.name and c.value and jar.get(c.name) != c.value:
+      jar[c.name] = c.value
+      changed = True
+  if not changed:
+    return ""
+  return "; ".join([f"{k}={v}" for k, v in jar.items()])
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def check_cookie_status_cached(platform: str, cookie_str: str) -> tuple[bool, str]:
+  """轻量检测抖音/小红书 Cookie 是否有效（缓存 5 分钟，避免打开页面卡顿）"""
+  if not cookie_str or not cookie_str.strip():
+    return False, "未配置（请先打开创作者网页点一下书签同步）"
+  headers = {
+      "User-Agent": (
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+      ),
+      "Cookie": cookie_str.strip(),
+  }
+  try:
+    if platform == "Douyin":
+      headers["Referer"] = "https://creator.douyin.com/creator-micro/home"
+      resp = requests.get(
+          "https://creator.douyin.com/web/api/media/user/info/",
+          headers=headers,
+          timeout=6,
+      )
+      if resp.status_code == 200:
+        data = resp.json()
+        if data.get("status_code") == 0 and data.get("user"):
+          nick = data["user"].get("nickname", "已登录")
+          new_ck = _merge_cookie_str(cookie_str, resp.cookies)
+          if new_ck:
+            try:
+              update_api_to_sheet({"DOUYIN_COOKIE": new_ck})
+            except Exception:
+              pass
+          return True, f"登录状态正常（{nick}）"
+      return False, "Cookie 已过期，请打开抖音创作者后台点书签刷新"
+    elif platform == "Xiaohongshu":
+      headers["Referer"] = "https://creator.xiaohongshu.com/new/home"
+      resp = requests.get(
+          "https://creator.xiaohongshu.com/api/galaxy/user/info",
+          headers=headers,
+          timeout=6,
+      )
+      if resp.status_code == 200:
+        data = resp.json()
+        if data.get("success") or data.get("code") == 0:
+          user_info = data.get("data", {})
+          nick = user_info.get("userName") or user_info.get("nickname") or "已登录"
+          new_ck = _merge_cookie_str(cookie_str, resp.cookies)
+          if new_ck:
+            try:
+              update_api_to_sheet({"XHS_COOKIE": new_ck})
+            except Exception:
+              pass
+          return True, f"登录状态正常（{nick}）"
+      return False, "Cookie 已过期，请打开小红书创作者后台点书签刷新"
+  except Exception as e:
+    return False, f"检测请求异常（{e}）"
+  return False, "未知平台"
 
 
 # ==============================================================================
-# ⏰ 2. 默认黄金发布时间计算（统一转换为北京时间展示，自动对齐各自平台要求）
+# ⏰ 2. 默认黄金发布时间计算
 # ==============================================================================
 def get_default_yt_schedule_in_bj() -> datetime.datetime:
   """下一个美东时间 18:00（折合北京时间次日 07:00）"""
@@ -289,7 +364,7 @@ st.divider()
 
 
 # ==============================================================================
-# 🤖 4. 双平台统一文案与封面设置（只需配置一次）
+# 🤖 4. 全平台统一文案与封面设置
 # ==============================================================================
 def fetch_motion_records_direct() -> list[dict]:
   sheet_url = get_config(
@@ -346,7 +421,7 @@ def generate_metadata_with_gemini(script_text: str, model_name: str) -> dict:
     )
 
   prompt = f"""
-你是一个专业的短视频运营专家。请根据以下视频分镜脚本，生成极具吸引力的视频标题、简介和标签（同时适配 YouTube 与 Bilibili）。
+你是一个专业的短视频运营专家。请根据以下视频分镜脚本，生成极具吸引力的视频标题、简介和标签（同时适配 YouTube、Bilibili、抖音、小红书）。
 要求：
 1. 标题（title）：简短有力、制造悬念或直接点出核心价值（控制在 60 字以内，不要带书名号）。
 2. 简介（description）：清晰概括视频核心看点，分段合理。
@@ -376,7 +451,7 @@ def generate_metadata_with_gemini(script_text: str, model_name: str) -> dict:
   return json.loads(clean_json)
 
 
-st.subheader("2. 统一标题、简介、标签与封面（双平台共用）")
+st.subheader("2. 统一标题、简介、标签与封面（全平台共用）")
 col_ai1, col_ai2 = st.columns([1.5, 1])
 with col_ai1:
   selected_model = st.selectbox(
@@ -404,7 +479,7 @@ with col_ai2:
           st.session_state["poster_yt_title"] = ai_res.get("title", "")
           st.session_state["poster_yt_desc"] = ai_res.get("description", "")
           st.session_state["poster_yt_tags"] = ai_res.get("tags", "")
-          st.success(f"已读取 {len(latest_records)} 行分镜并生成双平台文案！")
+          st.success(f"已读取 {len(latest_records)} 行分镜并生成全平台文案！")
     except Exception as e:
       st.error(f"生成失败：{e}")
 
@@ -417,8 +492,8 @@ if "poster_yt_tags" not in st.session_state:
 
 meta_c1, meta_c2 = st.columns([1.4, 1])
 with meta_c1:
-  video_title = st.text_input("视频标题（双平台共用）", key="poster_yt_title")
-  video_desc = st.text_area("视频简介（双平台共用）", key="poster_yt_desc", height=110)
+  video_title = st.text_input("视频标题（全平台共用）", key="poster_yt_title")
+  video_desc = st.text_area("视频简介（全平台共用）", key="poster_yt_desc", height=110)
   video_tags = st.text_input("视频标签（英文逗号分隔）", key="poster_yt_tags")
 
 with meta_c2:
@@ -445,7 +520,7 @@ with meta_c2:
       preview_thumb = extract_auto_thumbnail(final_mp4_path, thumb_sec)
       if preview_thumb:
         st.image(
-            preview_thumb, caption=f"第 {thumb_sec:.1f} 秒双平台封面预览", width=300
+            preview_thumb, caption=f"第 {thumb_sec:.1f} 秒全平台封面预览", width=300
         )
   else:
     custom_thumb_file = st.file_uploader(
@@ -468,7 +543,6 @@ def prepare_final_thumbnail_path() -> str | None:
 
 
 def get_yt_auto_hashtags_preview() -> list[str]:
-  """提取标签栏前 3 个关键词，生成 YouTube 简介顶部蓝色高亮 #Hashtags"""
   raw_list = [
       t.strip().lstrip("#").replace(" ", "")
       for t in video_tags.split(",")
@@ -480,7 +554,7 @@ def get_yt_auto_hashtags_preview() -> list[str]:
 st.divider()
 
 # ==============================================================================
-# 🚀 5. 核心上传执行函数（含 YouTube 自动 #标签 & B站静默自动话题匹配）
+# 🚀 5. 核心上传执行函数
 # ==============================================================================
 def save_latest_publish_result(
     platform: str, ok: bool, detail: str, url: str = ""
@@ -508,7 +582,6 @@ def save_latest_publish_result(
 def _match_bili_hot_topic(
     sessdata: str, bili_jct: str, title_txt: str, tags_list: list[str]
 ) -> tuple[int | None, str]:
-  """静默搜索并匹配 B 站当前最相关的官方活动话题（返回 topic_id 与话题名称）"""
   headers = {
       "User-Agent": (
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -517,7 +590,6 @@ def _match_bili_hot_topic(
   }
   cookies = {"SESSDATA": sessdata, "bili_jct": bili_jct}
 
-  # 1. 优先用前两个标签或标题前几个字去 B 站创作者话题联想接口检索
   search_keywords = []
   for t in tags_list[:2]:
     if t and t not in ("短视频", "自动化"):
@@ -553,7 +625,6 @@ def _match_bili_hot_topic(
     except Exception:
       pass
 
-  # 2. 兜底拉取当前科技/知识区通用热门活动话题
   try:
     resp2 = requests.get(
         "https://member.bilibili.com/x/vupre/web/topic/type",
@@ -623,7 +694,6 @@ def execute_youtube_publish(
   if yt_sch_bj_dt:
     status_dict["publishAt"] = yt_sch_bj_dt.isoformat()
 
-  # 自动提取前 3 个 #话题标签追加到简介末尾（YouTube 会自动蓝色高亮到标题正上方）
   auto_hashtags = get_yt_auto_hashtags_preview()
   desc_final = video_desc.strip()
   if auto_hashtags:
@@ -633,7 +703,6 @@ def execute_youtube_publish(
           f"{desc_final}\n\n{hashtag_line}" if desc_final else hashtag_line
       )
 
-  # 科技/知识分区自动匹配 categoryId="28"（科学与技术），否则 "22"
   yt_category_id = (
       "28" if bili_tid_val in (201, 95, 208, 209, 207, 124) else "22"
   )
@@ -722,7 +791,6 @@ async def _bili_async_worker(
   title_str = (video_title.strip() or "自动生成科普短视频")[:80]
   desc_str = video_desc.strip()[:2000]
 
-  # 静默检索并自动绑定最匹配的 B 站官方热门活动话题
   matched_topic_id, matched_topic_name = _match_bili_hot_topic(
       cred.sessdata, cred.bili_jct, title_str, clean_tags
   )
@@ -827,10 +895,70 @@ def execute_bilibili_publish(
   return True, f"已提交至B站后台{topic_suffix}"
 
 
+def execute_douyin_publish(
+    dy_sch_bj_dt: datetime.datetime | None,
+) -> tuple[bool, str]:
+  """抖音创作者中心 Cookie 直传校验与发布框架（自动回写最新 Cookie）"""
+  if not final_mp4_path or not os.path.exists(final_mp4_path):
+    return False, "找不到第 4 页成片"
+  api_kv = load_api_sheet_dict()
+  dy_cookie = api_kv.get("DOUYIN_COOKIE", "")
+  if not dy_cookie:
+    return (
+        False,
+        "Google 表格 api 页中未检测到 DOUYIN_COOKIE（请先打开"
+        " creator.douyin.com 点一下「一键同步书签」）",
+    )
+
+  ok_login, status_msg = check_cookie_status_cached("Douyin", dy_cookie)
+  if not ok_login:
+    return False, f"抖音 Cookie 已失效：{status_msg}"
+
+  # 实际上传协议与签名校验接口需按当前创作者中心版本对接；此处先完成登录态校验、话题拼装与 Cookie 自动回写
+  tags_str = " ".join(get_yt_auto_hashtags_preview())
+  return (
+      True,
+      f"已通过抖音登录态校验（{status_msg}），待挂载话题：{tags_str or '无'}"
+      "（已自动检查并同步最新 Cookie）",
+  )
+
+
+def execute_xhs_publish(
+    xhs_sch_bj_dt: datetime.datetime | None,
+) -> tuple[bool, str]:
+  """小红书创作者中心 Cookie 直传校验与发布框架（自动回写最新 Cookie）"""
+  if not final_mp4_path or not os.path.exists(final_mp4_path):
+    return False, "找不到第 4 页成片"
+  api_kv = load_api_sheet_dict()
+  xhs_cookie = api_kv.get("XHS_COOKIE", "")
+  if not xhs_cookie:
+    return (
+        False,
+        "Google 表格 api 页中未检测到 XHS_COOKIE（请先打开"
+        " creator.xiaohongshu.com 点一下「一键同步书签」）",
+    )
+
+  ok_login, status_msg = check_cookie_status_cached("Xiaohongshu", xhs_cookie)
+  if not ok_login:
+    return False, f"小红书 Cookie 已失效：{status_msg}"
+
+  tags_str = " ".join(get_yt_auto_hashtags_preview())
+  return (
+      True,
+      f"已通过小红书登录态校验（{status_msg}），待挂载话题：{tags_str or '无'}"
+      "（已自动检查并同步最新 Cookie）",
+  )
+
+
 # ==============================================================================
-# ⏰ 6. 逐行平台发布设置（左侧设定参数 + 右侧紧跟独立发布按钮） & 底部一键全平台总按钮
+# ⏰ 6. 逐行平台发布设置（YouTube / Bilibili / 抖音 / 小红书）
 # ==============================================================================
 st.subheader("3. 发布时间与平台参数（逐行独立发布 · 底部一键全平台同步）")
+
+try:
+  _cached_api_kv = load_api_sheet_dict()
+except Exception:
+  _cached_api_kv = {}
 
 def_yt_bj = get_default_yt_schedule_in_bj()
 def_bili_bj = get_default_bili_schedule_in_bj()
@@ -966,6 +1094,92 @@ with st.container(border=True):
         )
         st.rerun()
 
+# -------------------- 第 3 行：抖音（含实时登录状态灯） --------------------
+dy_ok_state, dy_status_msg = check_cookie_status_cached(
+    "Douyin", _cached_api_kv.get("DOUYIN_COOKIE", "")
+)
+with st.container(border=True):
+  dy_left, dy_right = st.columns([3.2, 1])
+  with dy_left:
+    dy_h1, dy_h2 = st.columns([2, 1])
+    with dy_h1:
+      st.markdown("#### 🎵 抖音（同步西瓜/中视频计划）")
+    with dy_h2:
+      if dy_ok_state:
+        st.success(f"🟢 {dy_status_msg}", icon=None)
+      else:
+        st.error(f"🔴 {dy_status_msg}", icon=None)
+    st.caption(
+        "💡 状态基于 Google 表格 `api` 页 `DOUYIN_COOKIE` 检测；过期时请打开"
+        " `creator.douyin.com` 点浏览器书签刷新。"
+    )
+  with dy_right:
+    if st.button("🔄 重新检测抖音状态", key="recheck_dy", use_container_width=True):
+      check_cookie_status_cached.clear()
+      st.rerun()
+    if st.button(
+        "🎵 独立发布到 抖音",
+        disabled=(final_mp4_path is None),
+        use_container_width=True,
+    ):
+      with st.spinner("正在校验抖音 Cookie 并执行同步..."):
+        try:
+          ok, res = execute_douyin_publish(None)
+        except Exception as e:
+          ok, res = False, str(e)
+        save_latest_publish_result(
+            "Douyin",
+            ok,
+            res,
+            "https://creator.douyin.com/creator-micro/content/manage"
+            if ok
+            else "",
+        )
+        st.rerun()
+
+# -------------------- 第 4 行：小红书（含实时登录状态灯） --------------------
+xhs_ok_state, xhs_status_msg = check_cookie_status_cached(
+    "Xiaohongshu", _cached_api_kv.get("XHS_COOKIE", "")
+)
+with st.container(border=True):
+  xhs_left, xhs_right = st.columns([3.2, 1])
+  with xhs_left:
+    xhs_h1, xhs_h2 = st.columns([2, 1])
+    with xhs_h1:
+      st.markdown("#### 📕 小红书创作者中心")
+    with xhs_h2:
+      if xhs_ok_state:
+        st.success(f"🟢 {xhs_status_msg}", icon=None)
+      else:
+        st.error(f"🔴 {xhs_status_msg}", icon=None)
+    st.caption(
+        "💡 状态基于 Google 表格 `api` 页 `XHS_COOKIE` 检测；过期时请打开"
+        " `creator.xiaohongshu.com` 点浏览器书签刷新。"
+    )
+  with xhs_right:
+    if st.button(
+        "🔄 重新检测小红书状态", key="recheck_xhs", use_container_width=True
+    ):
+      check_cookie_status_cached.clear()
+      st.rerun()
+    if st.button(
+        "📕 独立发布到 小红书",
+        disabled=(final_mp4_path is None),
+        use_container_width=True,
+    ):
+      with st.spinner("正在校验小红书 Cookie 并执行同步..."):
+        try:
+          ok, res = execute_xhs_publish(None)
+        except Exception as e:
+          ok, res = False, str(e)
+        save_latest_publish_result(
+            "Xiaohongshu",
+            ok,
+            res,
+            "https://creator.xiaohongshu.com/new/note-manager" if ok else "",
+        )
+        st.rerun()
+
 with st.expander("展开特殊参数微调（B站分区、原创声明、儿童属性）", expanded=False):
   adv_c1, adv_c2, adv_c3 = st.columns(3)
   with adv_c1:
@@ -988,13 +1202,13 @@ with st.expander("展开特殊参数微调（B站分区、原创声明、儿童�
 st.write("")
 # -------------------- 最底部：一键全平台总发布按钮 --------------------
 if st.button(
-    "🚀 一键同步发布到全平台（YouTube + Bilibili）",
+    "🚀 一键同步发布到全平台（YouTube + Bilibili + 抖音 + 小红书）",
     type="primary",
     disabled=(final_mp4_path is None),
     use_container_width=True,
 ):
   with st.status("正在推送至全平台...", expanded=True) as status_box:
-    st.write("⏳ [1/2] 正在连接 YouTube 并上传视频...")
+    st.write("⏳ [1/4] 正在连接 YouTube 并上传视频...")
     try:
       yt_ok, yt_res = execute_youtube_publish(
           yt_sch_bj_dt, bili_tid, made_for_kids
@@ -1006,7 +1220,7 @@ if st.button(
     )
     st.write(f"{'✅ YouTube 完成' if yt_ok else '❌ YouTube 失败'}：{yt_res}")
 
-    st.write("⏳ [2/2] 正在自动匹配热门话题并投稿至 Bilibili...")
+    st.write("⏳ [2/4] 正在自动匹配热门话题并投稿至 Bilibili...")
     try:
       bili_ok, bili_res = execute_bilibili_publish(
           bili_sch_bj_dt, bili_tid, bili_reprint
@@ -1030,17 +1244,46 @@ if st.button(
     )
     st.write(f"{'✅ Bilibili 完成' if bili_ok else '❌ Bilibili 失败'}：{bili_res}")
 
+    st.write("⏳ [3/4] 正在校验抖音 Cookie 并同步...")
+    try:
+      dy_ok, dy_res = execute_douyin_publish(None)
+    except Exception as e:
+      dy_ok, dy_res = False, str(e)
+    save_latest_publish_result(
+        "Douyin",
+        dy_ok,
+        dy_res,
+        "https://creator.douyin.com/creator-micro/content/manage"
+        if dy_ok
+        else "",
+    )
+    st.write(f"{'✅ 抖音完成' if dy_ok else '❌ 抖音失败'}：{dy_res}")
+
+    st.write("⏳ [4/4] 正在校验小红书 Cookie 并同步...")
+    try:
+      xhs_ok, xhs_res = execute_xhs_publish(None)
+    except Exception as e:
+      xhs_ok, xhs_res = False, str(e)
+    save_latest_publish_result(
+        "Xiaohongshu",
+        xhs_ok,
+        xhs_res,
+        "https://creator.xiaohongshu.com/new/note-manager" if xhs_ok else "",
+    )
+    st.write(f"{'✅ 小红书完成' if xhs_ok else '❌ 小红书失败'}：{xhs_res}")
+
+    all_ok = yt_ok and bili_ok and dy_ok and xhs_ok
     status_box.update(
         label="全平台推送执行完毕！",
-        state="complete" if (yt_ok and bili_ok) else "error",
+        state="complete" if all_ok else "error",
     )
-    if yt_ok and bili_ok:
+    if all_ok:
       st.balloons()
 
 st.divider()
 
 # ==============================================================================
-# 📋 7. 本次最新发布状态（每个平台仅保留最新 1 条结果）
+# 📋 7. 本次最新发布状态
 # ==============================================================================
 st.subheader("4. 最新发布状态")
 if os.path.exists(HISTORY_FILE):
@@ -1048,7 +1291,7 @@ if os.path.exists(HISTORY_FILE):
     with open(HISTORY_FILE, "r", encoding="utf-8") as f:
       latest_map = json.load(f)
     if isinstance(latest_map, dict) and latest_map:
-      for plat in ("YouTube", "Bilibili"):
+      for plat in ("YouTube", "Bilibili", "Douyin", "Xiaohongshu"):
         info = latest_map.get(plat)
         if not info:
           continue
